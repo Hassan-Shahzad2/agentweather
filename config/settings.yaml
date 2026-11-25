@@ -1,0 +1,38 @@
+# AgentWeather settings. Non-secret values only; secrets live in .env.
+
+city:
+  name: Lahore
+  country: PK
+  latitude: 31.5497
+  longitude: 74.3436
+  timezone: Asia/Karachi   # for display only; all stored timestamps are UTC
+
+hopsworks:
+  host: eu-west.cloud.hopsworks.ai
+  project: agentweather_hassan
+
+sources:
+  openweather:
+    base_url: https://api.openweathermap.org
+    units: metric          # Celsius, m/s, mm
+  aqicn:
+    base_url: https://api.waqi.info
+    # Golden Temple, Amritsar (about 50 km from Lahore). No Lahore station has
+    # published through the API since 2025-02-18, so this is a regional feature.
+    station_idx: 11321
+  open_meteo:
+    forecast_url: https://api.open-meteo.com/v1/forecast
+    historical_forecast_url: https://historical-forecast-api.open-meteo.com/v1/forecast
+    archive_url: https://archive-api.open-meteo.com/v1/archive
+    air_quality_url: https://air-quality-api.open-meteo.com/v1/air-quality
+
+forecast:
+  horizon_hours: 24
+
+llm:
+  primary:
+    provider: openai
+    model: gpt-4o-mini
+  fallback:
+    provider: groq
+    model: llama-3.1-8b-instant   # check console.groq.com for current model names
