@@ -1,0 +1,12 @@
+# AgentWeather dependencies.
+# Phase 0: API exploration. Heavier libraries (scikit-learn, TensorFlow, Prophet,
+# LangGraph, Streamlit, SHAP) are added in the phase that first needs them.
+# Versions get pinned once the stack is stable (Phase 8), so CI builds match local.
+
+requests
+python-dotenv
+pyyaml
+pandas
+ipykernel
+hopsworks[python]
+pyarrow
