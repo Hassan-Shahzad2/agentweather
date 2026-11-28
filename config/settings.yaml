@@ -35,4 +35,4 @@ llm:
     model: gpt-4o-mini
   fallback:
     provider: groq
-    model: llama-3.1-8b-instant   # check console.groq.com for current model names
+    model: openai/gpt-oss-20b   # llama-3.1-8b-instant was retired by Groq (Nov 2026)
