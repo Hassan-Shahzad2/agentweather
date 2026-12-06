@@ -37,12 +37,13 @@ def test_one_row_per_hour_and_rerun_is_identical(monkeypatch):
     a = run_with(monkeypatch, s)
     b = run_with(monkeypatch, s)
     assert len(s.features) == fp.DEFAULT_HOURS and not s.features.duplicated(["city", "ts"]).any()
-    pd.testing.assert_frame_equal(a.reset_index(drop=True), b.reset_index(drop=True))
+    same = lambda r: r.drop(columns="computed_ts").reset_index(drop=True)  # noqa: E731
+    pd.testing.assert_frame_equal(same(a), same(b))
 
 
 def test_schema_is_fixed_even_when_a_source_is_down(monkeypatch):
     rows = run_with(monkeypatch, MemoryStore(), with_aqicn=False)
-    assert list(rows.columns) == ["city", "ts", "time"] + fp.feature_columns()
+    assert list(rows.columns) == ["city", "ts", "time", "computed_ts"] + fp.feature_columns()
 
 
 def test_snapshot_survives_from_the_store_when_the_source_is_down_later(monkeypatch):

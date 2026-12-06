@@ -44,7 +44,7 @@ def test_feature_rows_keep_a_fixed_schema_when_a_source_is_missing():
                        "temp_c_imputed": [False, True, False], "rain_occurred": [0, 1, 0]}, index=idx)
     cols = ["temp_c", "temp_c_fill", "temp_c_imputed", "rain_occurred", "owm_temp_c"]
     rows = to_feature_rows(df, "Lahore", cols)
-    assert list(rows.columns) == ["city", "ts", "time"] + cols
+    assert list(rows.columns) == ["city", "ts", "time", "computed_ts"] + cols
     assert rows["owm_temp_c"].dtype == "float64" and rows["temp_c_imputed"].dtype == "int64"
     assert rows["ts"].tolist() == [1796515200, 1796518800, 1796522400]
 
@@ -77,7 +77,7 @@ def test_hopsworks_groups_use_hudi_and_the_right_keys():
     store.write_raw(raw)
     meta = calls[0]
     assert meta["time_travel_format"] == "HUDI" and meta["primary_key"] == ["city", "source", "variable", "ts"]
-    assert meta["hudi_precombine_key"] == "fetched_at" and meta["event_time"] == "time"
+    assert meta["hudi_precombine_key"] == "fetched_ts" and meta["event_time"] == "time"
     assert calls[1] == ("insert", 2, {"wait_for_job": False})
 
 

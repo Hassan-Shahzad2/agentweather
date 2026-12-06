@@ -1,12 +1,12 @@
 """Hopsworks Feature Store: two feature groups and the rules for writing them.
 
-raw_observations (version 1): every value exactly as a source sent it, in "long" form
+raw_observations (version 2): every value exactly as a source sent it, in "long" form
   key: city + source + variable + ts (observed hour)  -> one row per value, never duplicated
-  columns: time (event time), observed_at, fetched_at, value (number), value_str (text)
+  columns: time (event time), observed_at, fetched_at, fetched_ts, value (number), value_str (text)
   Live-only snapshots (OpenWeather current weather, AQICN) cannot be fetched again later, so
   they are written ONCE and never overwritten. Re-fetchable sources are upserted.
 
-weather_features (version 1): one row per hour, everything the models need
+weather_features (version 2): one row per hour, everything the models need
   key: city + ts (hour start, Unix seconds)            -> one row per hour, never duplicated
   event time: time (UTC). Re-running an hour updates its row (upsert) instead of adding one.
 
@@ -23,24 +23,31 @@ import pandas as pd
 
 from src.utils.config import get_secret, get_settings
 
-RAW_FG, FEATURES_FG, VERSION = "raw_observations", "weather_features", 1
+# Version 2: v1 used a date-time column to decide which duplicate row wins, and Hopsworks'
+# HUDI merge crashed comparing it (Long.compareTo in shouldKeepNewerRecord). v2 uses whole
+# numbers (Unix seconds): fetched_ts for raw rows, computed_ts for feature rows.
+RAW_FG, FEATURES_FG, VERSION = "raw_observations", "weather_features", 2
 SNAPSHOT_SOURCES = {"owm_weather", "aqicn"}
 RAW_KEY = ["city", "source", "variable", "ts"]
 FEATURE_KEY = ["city", "ts"]
 META = {"source", "observed_at", "fetched_at"}
 TABLE_FORMAT = "HUDI"
-INT_FEATURES = {"ts", "hour_local", "day_of_week", "day_of_month", "month", "is_weekend", "rain_occurred"}
+INT_FEATURES = {"ts", "computed_ts", "hour_local", "day_of_week", "day_of_month", "month", "is_weekend", "rain_occurred"}
 
 
 def city_name() -> str:
     return get_settings()["city"]["name"]
 
 
+def unix_seconds(t: pd.Series) -> pd.Series:
+    """UTC timestamps -> whole Unix seconds (works for any pandas time resolution)."""
+    t = pd.to_datetime(t, utc=True)
+    return ((t - pd.Timestamp("1970-01-01", tz="UTC")) // pd.Timedelta(seconds=1)).astype("int64")
+
+
 def hour_ts(t: pd.Series) -> pd.Series:
     """UTC timestamps -> hour start in Unix seconds (the key column `ts`)."""
-    hours = pd.to_datetime(t, utc=True).dt.floor("h")
-    # Works for any pandas time resolution (ns in pandas 2, us in pandas 3).
-    return ((hours - pd.Timestamp("1970-01-01", tz="UTC")) // pd.Timedelta(seconds=1)).astype("int64")
+    return unix_seconds(pd.to_datetime(t, utc=True).dt.floor("h"))
 
 
 # ---------- raw tables <-> long rows ----------
@@ -60,13 +67,15 @@ def to_raw_long(frames: list[pd.DataFrame], city: str) -> pd.DataFrame:
         long["value"] = num.astype(float)
         long["value_str"] = np.where(num.isna() & long["raw"].notna(), long["raw"].astype(str), "")
         parts.append(long.drop(columns="raw"))
-    cols = ["city", "source", "variable", "ts", "time", "observed_at", "fetched_at", "value", "value_str"]
+    cols = ["city", "source", "variable", "ts", "time", "observed_at", "fetched_at", "fetched_ts",
+            "value", "value_str"]
     if not parts:
         return pd.DataFrame(columns=cols)
     out = pd.concat(parts, ignore_index=True)
     out["city"] = city
     out["time"] = out["observed_at"].dt.floor("h")
     out["ts"] = hour_ts(out["observed_at"])
+    out["fetched_ts"] = unix_seconds(out["fetched_at"])
     # Same source, variable and hour twice: keep the latest observation.
     out = out.sort_values(["observed_at", "fetched_at"]).drop_duplicates(RAW_KEY, keep="last")
     return out[cols].reset_index(drop=True)
@@ -131,6 +140,8 @@ def to_feature_rows(df: pd.DataFrame, city: str, columns: list[str]) -> pd.DataF
     out = out.reset_index()
     out.insert(0, "city", city)
     out.insert(1, "ts", hour_ts(out["time"]))
+    # When this row was computed: on a re-run the newer row wins in Hopsworks.
+    out.insert(3, "computed_ts", int(pd.Timestamp.now(tz="UTC").timestamp()))
     for c in out.columns:
         if c in ("city", "time"):
             continue
@@ -261,11 +272,11 @@ class HopsworksStore(Store):
     def write_raw(self, rows):
         self._write(RAW_FG, RAW_KEY, "Raw values from every source, one row per value "
                     "(city, source, variable, observed hour). Snapshots are written once.", rows,
-                    precombine="fetched_at")  # same key twice: the later fetch wins
+                    precombine="fetched_ts")  # same key twice: the later fetch wins
 
     def write_features(self, rows):
         self._write(FEATURES_FG, FEATURE_KEY, "Hourly fused, imputed and engineered features "
-                    "for Lahore (UTC), one row per hour.", rows)
+                    "for Lahore (UTC), one row per hour.", rows, precombine="computed_ts")
 
     def read_features(self, start, end):
         return self._read(FEATURES_FG, start, end)

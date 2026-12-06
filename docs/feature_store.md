@@ -16,7 +16,7 @@ Tests: `tests/test_store.py`, `tests/test_engineering.py`, `tests/test_pipeline.
 Every run reprocesses the last 24 hours, not just the newest one, so a run that GitHub started
 late or skipped is repaired by the next one, and late data is picked up.
 
-## Feature groups (Hopsworks, version 1)
+## Feature groups (Hopsworks, version 2)
 
 | Feature group | One row per | Primary key | Event time | Rows per year |
 |---|---|---|---|---|
@@ -32,8 +32,15 @@ offline storage has no limits on long text columns.
 Table format: **HUDI**. Hopsworks' default (DELTA) writes from the client and needs a library
 that only installs on Linux and Apple-chip Macs, so it fails on Windows. With HUDI the client
 sends the rows and a Hopsworks job writes them, the same way from a Windows PC and from GitHub
-Actions. In `raw_observations`, `fetched_at` decides which row wins when the same key arrives
-twice (the later fetch).
+Actions.
+
+When the same key arrives twice, HUDI keeps the row with the larger "precombine" value. That
+value must be a plain number: version 1 used the date-time `fetched_at`, and the Hopsworks
+merge job crashed comparing it on the second write (`Long.compareTo` in
+`shouldKeepNewerRecord`). Version 2 uses whole Unix seconds: `fetched_ts` in
+`raw_observations` (the later fetch wins) and `computed_ts` in `weather_features` (the newest
+computation wins). Version 1 of both groups only held the first 24 test hours and can be
+deleted.
 
 ## Raw data rules ("never overwrite raw data with cleaned values")
 
@@ -47,11 +54,11 @@ twice (the later fetch).
 - Features are always computed from raw values. If a feature bug is found later, the features
   can be rebuilt from `raw_observations` without losing anything.
 
-## Features in `weather_features` (225 columns)
+## Features in `weather_features` (226 columns)
 
 | Family | Columns | Notes |
 |---|---|---|
-| Key and time | `city`, `ts`, `time` | |
+| Key and time | `city`, `ts`, `time`, `computed_ts` | `computed_ts`: when the row was computed |
 | Targets | `temp_c`, `humidity_pct`, `precip_mm`, `rain_occurred`, `uv_index`, `wind_speed_ms`, `wind_dir_deg`, `aqi_us` | value at hour t |
 | Quality flags | `<target>_imputed`, `<target>_fill` | see docs/imputation.md |
 | Other Open-Meteo | `wind_gust_ms`, `dew_point_c`, `cloud_cover_pct`, `pressure_hpa`, `is_day`, `pm2_5`, `pm10`, `no2`, `o3`, `so2`, `co`, `dust` | |
