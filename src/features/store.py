@@ -246,7 +246,9 @@ class HopsworksStore(Store):
                 fg.insert(rows, write_options={"wait_for_job": self.wait})
                 return
             except Exception as e:  # noqa: BLE001 - the client raises several error types
-                if attempt == self.retries:
+                # A failed Hopsworks job is not a network hiccup: retrying repeats the same
+                # failure. Only upload problems are retried.
+                if attempt == self.retries or "JobExecution" in type(e).__name__:
                     raise
                 wait = self.backoff * (2 ** attempt)
                 print(f"[retry] writing {name} failed ({type(e).__name__}: {str(e)[:120]}); "

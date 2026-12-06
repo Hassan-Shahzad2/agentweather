@@ -101,3 +101,29 @@ def test_hopsworks_write_retries_a_dropped_upload():
     store._fs = FakeFS()
     store.write_raw(to_raw_long([snap(161, "2026-12-06 07:07")], "Lahore"))
     assert len(attempts) == 3 and waits == [15.0, 30.0]
+
+
+def test_failed_hopsworks_job_is_not_retried():
+    import pytest
+
+    from src.features.store import HopsworksStore
+
+    class JobExecutionException(Exception):
+        pass
+
+    attempts = []
+
+    class FailingGroup:
+        def insert(self, rows, write_options=None):
+            attempts.append(1)
+            raise JobExecutionException("The Hopsworks Job failed")
+
+    class FakeFS:
+        def get_or_create_feature_group(self, **kw):
+            return FailingGroup()
+
+    store = HopsworksStore(sleep=lambda s: None)
+    store._fs = FakeFS()
+    with pytest.raises(JobExecutionException):
+        store.write_raw(to_raw_long([snap(161, "2026-12-06 07:07")], "Lahore"))
+    assert len(attempts) == 1
