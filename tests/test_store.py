@@ -1,0 +1,57 @@
+import pandas as pd
+
+from src.features.store import (MemoryStore, from_raw_long, merge_raw, new_raw_rows,
+                                to_feature_rows, to_raw_long)
+
+T = pd.Timestamp("2026-12-06 07:05", tz="UTC")
+
+
+def snap(value, fetched):
+    return pd.DataFrame({"source": ["aqicn"], "observed_at": [pd.Timestamp("2026-12-05 17:30", tz="UTC")],
+                         "fetched_at": [pd.Timestamp(fetched, tz="UTC")], "aqicn_aqi": [value],
+                         "aqicn_dominant": ["pm25"]})
+
+
+def test_long_rows_round_trip_numbers_and_text():
+    long = to_raw_long([snap(161, "2026-12-06 07:07")], "Lahore")
+    assert set(long["variable"]) == {"aqicn_aqi", "aqicn_dominant"}
+    assert long.loc[long.variable == "aqicn_dominant", "value_str"].iloc[0] == "pm25"
+    wide = from_raw_long(long, ["aqicn"])[0]
+    assert wide["aqicn_aqi"].iloc[0] == 161 and wide["aqicn_dominant"].iloc[0] == "pm25"
+
+
+def test_snapshot_is_written_once_and_never_overwritten():
+    first = to_raw_long([snap(161, "2026-12-06 07:07")], "Lahore")
+    again = to_raw_long([snap(999, "2026-12-06 08:07")], "Lahore")   # same reading, fetched later
+    assert new_raw_rows(again, first).empty
+    merged = merge_raw(first, again)
+    assert merged.loc[merged.variable == "aqicn_aqi", "value"].iloc[0] == 161
+    assert merged["fetched_at"].iloc[0] == pd.Timestamp("2026-12-06 07:07", tz="UTC")
+
+
+def test_refetchable_source_takes_the_fresh_value():
+    def om(v):
+        return to_raw_long([pd.DataFrame({"source": ["open_meteo_air"], "observed_at": [T.floor("h")],
+                                          "fetched_at": [T], "aqi_us": [v]})], "Lahore")
+    merged = merge_raw(om(170), om(178))
+    assert merged["value"].tolist() == [178]
+    assert len(new_raw_rows(om(178), om(170))) == 1
+
+
+def test_feature_rows_keep_a_fixed_schema_when_a_source_is_missing():
+    idx = pd.date_range("2026-12-06", periods=3, freq="h", tz="UTC", name="time")
+    df = pd.DataFrame({"temp_c": [1.0, 2.0, 3.0], "temp_c_fill": ["", "ffill", ""],
+                       "temp_c_imputed": [False, True, False], "rain_occurred": [0, 1, 0]}, index=idx)
+    cols = ["temp_c", "temp_c_fill", "temp_c_imputed", "rain_occurred", "owm_temp_c"]
+    rows = to_feature_rows(df, "Lahore", cols)
+    assert list(rows.columns) == ["city", "ts", "time"] + cols
+    assert rows["owm_temp_c"].dtype == "float64" and rows["temp_c_imputed"].dtype == "int64"
+    assert rows["ts"].tolist() == [1796515200, 1796518800, 1796522400]
+
+
+def test_memory_store_upserts_by_key():
+    s = MemoryStore()
+    idx = pd.date_range("2026-12-06", periods=2, freq="h", tz="UTC", name="time")
+    s.write_features(to_feature_rows(pd.DataFrame({"temp_c": [1.0, 2.0]}, index=idx), "Lahore", ["temp_c"]))
+    s.write_features(to_feature_rows(pd.DataFrame({"temp_c": [5.0]}, index=idx[1:]), "Lahore", ["temp_c"]))
+    assert s.features["temp_c"].tolist() == [1.0, 5.0]

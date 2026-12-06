@@ -1,0 +1,245 @@
+"""Hopsworks Feature Store: two feature groups and the rules for writing them.
+
+raw_observations (version 1): every value exactly as a source sent it, in "long" form
+  key: city + source + variable + ts (observed hour)  -> one row per value, never duplicated
+  columns: time (event time), observed_at, fetched_at, value (number), value_str (text)
+  Live-only snapshots (OpenWeather current weather, AQICN) cannot be fetched again later, so
+  they are written ONCE and never overwritten. Re-fetchable sources are upserted.
+
+weather_features (version 1): one row per hour, everything the models need
+  key: city + ts (hour start, Unix seconds)            -> one row per hour, never duplicated
+  event time: time (UTC). Re-running an hour updates its row (upsert) instead of adding one.
+
+The key is NEVER the city alone: then every hour would have the same key and overwrite the
+previous one.
+"""
+
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+
+import numpy as np
+import pandas as pd
+
+from src.utils.config import get_secret, get_settings
+
+RAW_FG, FEATURES_FG, VERSION = "raw_observations", "weather_features", 1
+SNAPSHOT_SOURCES = {"owm_weather", "aqicn"}
+RAW_KEY = ["city", "source", "variable", "ts"]
+FEATURE_KEY = ["city", "ts"]
+META = {"source", "observed_at", "fetched_at"}
+INT_FEATURES = {"ts", "hour_local", "day_of_week", "day_of_month", "month", "is_weekend", "rain_occurred"}
+
+
+def city_name() -> str:
+    return get_settings()["city"]["name"]
+
+
+def hour_ts(t: pd.Series) -> pd.Series:
+    """UTC timestamps -> hour start in Unix seconds (the key column `ts`)."""
+    hours = pd.to_datetime(t, utc=True).dt.floor("h")
+    # Works for any pandas time resolution (ns in pandas 2, us in pandas 3).
+    return ((hours - pd.Timestamp("1970-01-01", tz="UTC")) // pd.Timedelta(seconds=1)).astype("int64")
+
+
+# ---------- raw tables <-> long rows ----------
+
+def to_raw_long(frames: list[pd.DataFrame], city: str) -> pd.DataFrame:
+    """Raw source tables (one column per variable) -> long rows (one row per value)."""
+    parts = []
+    for f in frames:
+        if f is None or f.empty:
+            continue
+        values = [c for c in f.columns if c not in META]
+        long = f.melt(id_vars=["source", "observed_at", "fetched_at"], value_vars=values,
+                      var_name="variable", value_name="raw")
+        long["observed_at"] = pd.to_datetime(long["observed_at"], utc=True)
+        long["fetched_at"] = pd.to_datetime(long["fetched_at"], utc=True)
+        num = pd.to_numeric(long["raw"], errors="coerce")
+        long["value"] = num.astype(float)
+        long["value_str"] = np.where(num.isna() & long["raw"].notna(), long["raw"].astype(str), "")
+        parts.append(long.drop(columns="raw"))
+    cols = ["city", "source", "variable", "ts", "time", "observed_at", "fetched_at", "value", "value_str"]
+    if not parts:
+        return pd.DataFrame(columns=cols)
+    out = pd.concat(parts, ignore_index=True)
+    out["city"] = city
+    out["time"] = out["observed_at"].dt.floor("h")
+    out["ts"] = hour_ts(out["observed_at"])
+    # Same source, variable and hour twice: keep the latest observation.
+    out = out.sort_values(["observed_at", "fetched_at"]).drop_duplicates(RAW_KEY, keep="last")
+    return out[cols].reset_index(drop=True)
+
+
+def from_raw_long(long: pd.DataFrame, order: list[str]) -> list[pd.DataFrame]:
+    """Long rows -> one raw table per source (wide), in the given source order."""
+    if long is None or long.empty:
+        return []
+    long = long.copy()
+    long["observed_at"] = pd.to_datetime(long["observed_at"], utc=True)
+    long["fetched_at"] = pd.to_datetime(long["fetched_at"], utc=True)
+    long["cell"] = long["value"].where(long["value"].notna(), long["value_str"].replace("", np.nan))
+    frames = []
+    for source in order + sorted(set(long["source"]) - set(order)):
+        part = long[long["source"] == source]
+        if part.empty:
+            continue
+        wide = part.pivot_table(index=["observed_at", "fetched_at"], columns="variable",
+                                values="cell", aggfunc="last").reset_index()
+        wide.columns.name = None
+        wide.insert(0, "source", source)
+        frames.append(wide)
+    return frames
+
+
+def new_raw_rows(fresh: pd.DataFrame, stored: pd.DataFrame) -> pd.DataFrame:
+    """Rows to write: everything fresh, except snapshot values that are already stored."""
+    if stored is None or stored.empty or fresh.empty:
+        return fresh
+    known = set(map(tuple, stored.loc[stored["source"].isin(SNAPSHOT_SOURCES), RAW_KEY].astype(str).values))
+    is_snap = fresh["source"].isin(SNAPSHOT_SOURCES)
+    seen = fresh[RAW_KEY].astype(str).apply(tuple, axis=1).isin(known)
+    return fresh[~(is_snap & seen)].reset_index(drop=True)
+
+
+def merge_raw(stored: pd.DataFrame, fresh: pd.DataFrame) -> pd.DataFrame:
+    """Stored + fresh rows, one per key: snapshots keep the stored (first) row, others the fresh one."""
+    both = pd.concat([d for d in (stored, fresh) if d is not None and not d.empty], ignore_index=True)
+    if both.empty:
+        return both
+    both["_fresh"] = [0] * (0 if stored is None else len(stored)) + [1] * len(fresh)
+    both["_keep"] = np.where(both["source"].isin(SNAPSHOT_SOURCES), -both["_fresh"], both["_fresh"])
+    both = both.sort_values("_keep").drop_duplicates(RAW_KEY, keep="last")
+    return both.drop(columns=["_fresh", "_keep"]).reset_index(drop=True)
+
+
+# ---------- feature rows ----------
+
+def to_feature_rows(df: pd.DataFrame, city: str, columns: list[str]) -> pd.DataFrame:
+    """Hourly table (index = UTC hour) -> rows for weather_features with a fixed schema.
+
+    Every run writes exactly `columns` with the same types, even if a source was down,
+    because Hopsworks rejects inserts whose schema changes.
+    """
+    out = df.reindex(columns=columns).copy()
+    out.index.name = "time"
+    out = out.reset_index()
+    out.insert(0, "city", city)
+    out.insert(1, "ts", hour_ts(out["time"]))
+    for c in out.columns:
+        if c in ("city", "time"):
+            continue
+        if c.endswith("_fill"):
+            out[c] = out[c].fillna("").astype(str)
+        elif c in INT_FEATURES or c.endswith("_imputed"):
+            out[c] = pd.to_numeric(out[c], errors="coerce").fillna(0).astype("int64")
+        else:
+            out[c] = pd.to_numeric(out[c], errors="coerce").astype("float64")
+    return out
+
+
+# ---------- stores ----------
+
+class Store(ABC):
+    @abstractmethod
+    def read_raw(self, start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame: ...
+
+    @abstractmethod
+    def write_raw(self, rows: pd.DataFrame) -> None: ...
+
+    @abstractmethod
+    def write_features(self, rows: pd.DataFrame) -> None: ...
+
+    @abstractmethod
+    def read_features(self, start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame: ...
+
+
+class MemoryStore(Store):
+    """Same behaviour as Hopsworks (upsert by key), kept in memory. Used by the tests."""
+
+    def __init__(self):
+        self.raw = pd.DataFrame()
+        self.features = pd.DataFrame()
+
+    @staticmethod
+    def _upsert(table, rows, key):
+        if rows.empty:
+            return table
+        both = pd.concat([table, rows], ignore_index=True) if not table.empty else rows.copy()
+        return both.drop_duplicates(key, keep="last").sort_values(key).reset_index(drop=True)
+
+    @staticmethod
+    def _window(table, start, end):
+        if table.empty:
+            return table
+        a, b = int(pd.Timestamp(start).timestamp()), int(pd.Timestamp(end).timestamp())
+        return table[(table["ts"] >= a) & (table["ts"] <= b)].reset_index(drop=True)
+
+    def read_raw(self, start, end):
+        return self._window(self.raw, start, end)
+
+    def write_raw(self, rows):
+        self.raw = self._upsert(self.raw, rows, RAW_KEY)
+
+    def write_features(self, rows):
+        self.features = self._upsert(self.features, rows, FEATURE_KEY)
+
+    def read_features(self, start, end):
+        return self._window(self.features, start, end)
+
+
+class HopsworksStore(Store):
+    """The real Feature Store. Logs in once, on first use, with HOPSWORKS_API_KEY."""
+
+    def __init__(self, wait: bool = False):
+        self._fs = None
+        self.wait = wait  # True: block until Hopsworks has finished writing (slower)
+
+    @property
+    def fs(self):
+        if self._fs is None:
+            import hopsworks  # imported here so tests and dry runs work without logging in
+
+            cfg = get_settings()["hopsworks"]
+            project = hopsworks.login(host=cfg["host"], project=cfg["project"],
+                                      api_key_value=get_secret("HOPSWORKS_API_KEY"))
+            self._fs = project.get_feature_store()
+        return self._fs
+
+    def _group(self, name, key, description, create: bool):
+        if not create:
+            return self.fs.get_feature_group(name, version=VERSION)  # None if it does not exist yet
+        return self.fs.get_or_create_feature_group(
+            name=name, version=VERSION, primary_key=key, event_time="time",
+            description=description, online_enabled=False)
+
+    def _read(self, name, start, end):
+        fg = self._group(name, None, None, create=False)
+        if fg is None:
+            return pd.DataFrame()
+        a, b = int(pd.Timestamp(start).timestamp()), int(pd.Timestamp(end).timestamp())
+        df = fg.filter((fg.ts >= a) & (fg.ts <= b)).read()
+        for c in ("time", "observed_at", "fetched_at"):
+            if c in df:
+                df[c] = pd.to_datetime(df[c], utc=True)
+        return df
+
+    def _write(self, name, key, description, rows):
+        if rows.empty:
+            return
+        fg = self._group(name, key, description, create=True)
+        fg.insert(rows, write_options={"wait_for_job": self.wait})
+
+    def read_raw(self, start, end):
+        return self._read(RAW_FG, start, end)
+
+    def write_raw(self, rows):
+        self._write(RAW_FG, RAW_KEY, "Raw values from every source, one row per value "
+                    "(city, source, variable, observed hour). Snapshots are written once.", rows)
+
+    def write_features(self, rows):
+        self._write(FEATURES_FG, FEATURE_KEY, "Hourly fused, imputed and engineered features "
+                    "for Lahore (UTC), one row per hour.", rows)
+
+    def read_features(self, start, end):
+        return self._read(FEATURES_FG, start, end)
