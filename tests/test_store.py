@@ -79,3 +79,25 @@ def test_hopsworks_groups_use_hudi_and_the_right_keys():
     assert meta["time_travel_format"] == "HUDI" and meta["primary_key"] == ["city", "source", "variable", "ts"]
     assert meta["hudi_precombine_key"] == "fetched_at" and meta["event_time"] == "time"
     assert calls[1] == ("insert", 2, {"wait_for_job": False})
+
+
+def test_hopsworks_write_retries_a_dropped_upload():
+    from src.features.store import HopsworksStore
+
+    attempts = []
+
+    class FlakyGroup:
+        def insert(self, rows, write_options=None):
+            attempts.append(1)
+            if len(attempts) < 3:
+                raise RuntimeError("KafkaError: Broker transport failure")
+
+    class FakeFS:
+        def get_or_create_feature_group(self, **kw):
+            return FlakyGroup()
+
+    waits = []
+    store = HopsworksStore(sleep=waits.append)
+    store._fs = FakeFS()
+    store.write_raw(to_raw_long([snap(161, "2026-12-06 07:07")], "Lahore"))
+    assert len(attempts) == 3 and waits == [15.0, 30.0]

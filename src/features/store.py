@@ -196,9 +196,11 @@ class MemoryStore(Store):
 class HopsworksStore(Store):
     """The real Feature Store. Logs in once, on first use, with HOPSWORKS_API_KEY."""
 
-    def __init__(self, wait: bool = False):
+    def __init__(self, wait: bool = False, retries: int = 3, backoff: float = 15.0, sleep=None):
         self._fs = None
         self.wait = wait  # True: block until Hopsworks has finished writing (slower)
+        self.retries, self.backoff = retries, backoff
+        self._sleep = sleep or __import__("time").sleep
 
     @property
     def fs(self):
@@ -237,7 +239,19 @@ class HopsworksStore(Store):
         if rows.empty:
             return
         fg = self._group(name, key, description, create=True, precombine=precombine)
-        fg.insert(rows, write_options={"wait_for_job": self.wait})
+        # The upload channel (Kafka) sometimes drops ("Broker transport failure"). Retrying is
+        # safe: inserts are upserts by primary key, so rows sent twice are still stored once.
+        for attempt in range(self.retries + 1):
+            try:
+                fg.insert(rows, write_options={"wait_for_job": self.wait})
+                return
+            except Exception as e:  # noqa: BLE001 - the client raises several error types
+                if attempt == self.retries:
+                    raise
+                wait = self.backoff * (2 ** attempt)
+                print(f"[retry] writing {name} failed ({type(e).__name__}: {str(e)[:120]}); "
+                      f"trying again in {wait:.0f} s")
+                self._sleep(wait)
 
     def read_raw(self, start, end):
         return self._read(RAW_FG, start, end)
