@@ -97,11 +97,12 @@ def add_asof_snapshot(df: pd.DataFrame, raw: pd.DataFrame | None, prefix: str, c
         out[n] = np.nan
     if raw is None or raw.empty:
         return out
-    r = raw.copy()
-    r["known_at"] = pd.to_datetime(r["fetched_at"], utc=True).dt.floor("h")
+    r = raw.reindex(columns=list(dict.fromkeys(["observed_at", "fetched_at"] + columns)))  # a source may omit a value
+    ns = "datetime64[ns, UTC]"  # both sides of merge_asof need the same time precision
+    r["known_at"] = pd.to_datetime(r["fetched_at"], utc=True).dt.floor("h").astype(ns)
     r["observed_at"] = pd.to_datetime(r["observed_at"], utc=True)
     r = r.sort_values(["known_at", "observed_at"]).drop_duplicates("known_at", keep="last")
-    hours = pd.DataFrame({"time": out.index})
+    hours = pd.DataFrame({"time": out.index.astype(ns)})
     m = pd.merge_asof(hours, r[["known_at", "observed_at"] + columns], left_on="time",
                       right_on="known_at", direction="backward")
     m.index = out.index

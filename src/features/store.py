@@ -78,15 +78,19 @@ def from_raw_long(long: pd.DataFrame, order: list[str]) -> list[pd.DataFrame]:
     long = long.copy()
     long["observed_at"] = pd.to_datetime(long["observed_at"], utc=True)
     long["fetched_at"] = pd.to_datetime(long["fetched_at"], utc=True)
-    long["cell"] = long["value"].where(long["value"].notna(), long["value_str"].replace("", np.nan))
+    long["cell"] = long["value"].where(long["value"].notna(), long["value_str"].where(long["value_str"] != ""))
     frames = []
     for source in order + sorted(set(long["source"]) - set(order)):
         part = long[long["source"] == source]
         if part.empty:
             continue
-        wide = part.pivot_table(index=["observed_at", "fetched_at"], columns="variable",
-                                values="cell", aggfunc="last").reset_index()
+        # One row per observation time; per variable the newest non-empty value wins.
+        part = part.sort_values("fetched_at")
+        wide = part.groupby(["observed_at", "variable"])["cell"].last().unstack("variable")
+        wide = wide.reindex(columns=sorted(part["variable"].unique()))   # keep all-empty variables
         wide.columns.name = None
+        wide.insert(0, "fetched_at", part.groupby("observed_at")["fetched_at"].max())
+        wide = wide.reset_index()
         wide.insert(0, "source", source)
         frames.append(wide)
     return frames

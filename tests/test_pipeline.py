@@ -1,0 +1,75 @@
+"""End-to-end pipeline tests with fake sources and the in-memory store (no internet, no keys)."""
+
+import numpy as np
+import pandas as pd
+import pytest
+
+import pipelines.feature_pipeline as fp
+from src.features.store import MemoryStore
+
+NOW = pd.Timestamp.now(tz="UTC").floor("h")
+
+
+def fake_sources(with_aqicn=True, temp_shift=0.0):
+    hours = pd.date_range(NOW - pd.Timedelta(hours=80), NOW, freq="h")
+    fetched = NOW + pd.Timedelta(minutes=7)
+    n = len(hours)
+    weather = pd.DataFrame({"source": "open_meteo_weather_hist", "observed_at": hours, "fetched_at": fetched,
+                            "temp_c": 20 + np.sin(np.arange(n)) + temp_shift, "humidity_pct": 60.0,
+                            "precip_mm": 0.0, "uv_index": 1.0, "wind_speed_ms": 2.0, "wind_dir_deg": 180.0})
+    air = pd.DataFrame({"source": "open_meteo_air", "observed_at": hours, "fetched_at": fetched,
+                        "aqi_us": 150.0, "pm2_5": 60.0, "pm10": 80.0})
+    frames = [weather, air]
+    if with_aqicn:
+        frames.append(pd.DataFrame({"source": ["aqicn"], "observed_at": [NOW - pd.Timedelta(hours=14)],
+                                    "fetched_at": [fetched], "aqicn_aqi": [161.0], "aqicn_dominant": ["pm25"]}))
+    return frames
+
+
+def run_with(monkeypatch, store, **kw):
+    frames = fake_sources(**kw)
+    monkeypatch.setattr(fp, "fetch_raw", lambda *a, **k: frames)
+    return fp.run(store)
+
+
+def test_one_row_per_hour_and_rerun_is_identical(monkeypatch):
+    s = MemoryStore()
+    a = run_with(monkeypatch, s)
+    b = run_with(monkeypatch, s)
+    assert len(s.features) == fp.DEFAULT_HOURS and not s.features.duplicated(["city", "ts"]).any()
+    pd.testing.assert_frame_equal(a.reset_index(drop=True), b.reset_index(drop=True))
+
+
+def test_schema_is_fixed_even_when_a_source_is_down(monkeypatch):
+    rows = run_with(monkeypatch, MemoryStore(), with_aqicn=False)
+    assert list(rows.columns) == ["city", "ts", "time"] + fp.feature_columns()
+
+
+def test_snapshot_survives_from_the_store_when_the_source_is_down_later(monkeypatch):
+    s = MemoryStore()
+    first = run_with(monkeypatch, s, with_aqicn=True)
+    again = run_with(monkeypatch, s, with_aqicn=False)   # AQICN down on the re-run
+    hour = NOW - pd.Timedelta(hours=14)
+    pick = lambda r: r.loc[r["time"] == hour, "aqicn_aqi"].iloc[0]  # noqa: E731
+    assert pick(first) == 161.0 and pick(again) == 161.0
+
+
+def test_refetchable_values_are_updated_on_rerun(monkeypatch):
+    s = MemoryStore()
+    run_with(monkeypatch, s, temp_shift=0.0)
+    run_with(monkeypatch, s, temp_shift=1.0)              # the source revised its values
+    last = s.features.sort_values("ts").iloc[-1]
+    assert np.isclose(last["temp_c"], 21 + np.sin(80))
+
+
+def test_failure_gives_exit_code_1(monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("Open-Meteo down")
+    monkeypatch.setattr(fp, "fetch_raw", boom)
+    monkeypatch.setattr(fp, "HopsworksStore", lambda **k: MemoryStore())
+    assert fp.main([]) == 1
+
+
+def test_start_after_end_is_rejected():
+    with pytest.raises(ValueError):
+        fp.run(MemoryStore(), start=NOW, end=NOW - pd.Timedelta(hours=2))

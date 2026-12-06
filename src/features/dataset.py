@@ -56,6 +56,22 @@ def fetch_raw(start, end, keyed: bool = True) -> list[pd.DataFrame]:
     return [f for f in frames if f is not None]
 
 
+# Order matters: when two sources give the same column, the first one wins (see fusion.py).
+SOURCE_ORDER = ["open_meteo_weather_live", "open_meteo_weather_hist", "open_meteo_air",
+                "owm_air", "owm_weather", "aqicn"]
+
+
+def prepare(raw: list[pd.DataFrame], start, end) -> pd.DataFrame:
+    """Raw tables -> fused, imputed hourly table from start to end, with the rain flag."""
+    rank = {s: i for i, s in enumerate(SOURCE_ORDER)}
+    raw = sorted([f for f in raw if f is not None and not f.empty],
+                 key=lambda f: rank.get(f["source"].iloc[0], len(rank)))
+    df = impute(fuse(raw, start, end))
+    df["rain_occurred"] = (df["precip_mm"] >= RAIN_THRESHOLD_MM).astype(int)
+    df.attrs["sources"] = sorted({f["source"].iloc[0] for f in raw})
+    return df
+
+
 def build_hourly(start, end=None, keyed: bool = True) -> pd.DataFrame:
     """Fused, imputed table with exactly one row per UTC hour from start to end (inclusive)."""
     start = _utc(start)
@@ -63,11 +79,10 @@ def build_hourly(start, end=None, keyed: bool = True) -> pd.DataFrame:
     end = min(end, pd.Timestamp.now(tz="UTC").floor("h"))  # never past the current hour
     warm = start - pd.Timedelta(hours=WARMUP_HOURS)
 
-    raw = fetch_raw(warm, end, keyed=keyed)
-    df = impute(fuse(raw, warm, end))
-    df["rain_occurred"] = (df["precip_mm"] >= RAIN_THRESHOLD_MM).astype(int)
+    df = prepare(fetch_raw(warm, end, keyed=keyed), warm, end)
+    sources = df.attrs["sources"]
     df = df.loc[start:end].copy()
-    df.attrs["sources"] = sorted({f["source"].iloc[0] for f in raw if not f.empty})
+    df.attrs["sources"] = sources
     return df
 
 
