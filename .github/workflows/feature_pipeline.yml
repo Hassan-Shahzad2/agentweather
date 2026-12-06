@@ -1,0 +1,42 @@
+# Hourly feature pipeline: fetch -> raw_observations -> features -> weather_features (Hopsworks).
+# Runs at minute 17 of every hour (UTC). GitHub can start scheduled runs late when busy;
+# that is fine because each run (re)processes the last 24 completed hours.
+# Note: GitHub pauses schedules in public repos after 60 days without a commit.
+name: feature-pipeline
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:        # "Run workflow" button for manual runs
+
+permissions:
+  contents: read
+
+concurrency:                # never two runs at the same time
+  group: feature-pipeline
+  cancel-in-progress: false
+
+jobs:
+  features:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip         # reuse downloaded packages between runs
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Unit tests
+        run: python -m pytest -q
+
+      - name: Run feature pipeline
+        env:
+          HOPSWORKS_API_KEY: ${{ secrets.HOPSWORKS_API_KEY }}
+          OPENWEATHER_API_KEY: ${{ secrets.OPENWEATHER_API_KEY }}
+          AQICN_TOKEN: ${{ secrets.AQICN_TOKEN }}
+        run: python -m pipelines.feature_pipeline
