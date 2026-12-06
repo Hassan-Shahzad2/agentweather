@@ -7,8 +7,8 @@ AgentWeather forecasts six metrics for the next 24 hours on a fully managed, ser
 stack. A LangGraph agent layer produces the forecasts, writes hazard alerts and a news-style
 weather report, and watches for data and model drift. Every agent decision is logged.
 
-> **Status:** Phase 0 (setup and data source checks) and Phase 1 (ingestion, fusion,
-> imputation) are complete. The system is being built phase by phase; this README is updated
+> **Status:** Phase 0 (setup and data source checks), Phase 1 (ingestion, fusion,
+> imputation) and Phase 2 (features, Feature Store, hourly pipeline) are complete. The system is being built phase by phase; this README is updated
 > as each phase lands.
 
 ## Metrics
@@ -56,8 +56,10 @@ Model Registry), LangGraph, OpenAI and Groq LLM APIs, GitHub Actions, Streamlit,
 ```
 agentweather/
 ├── config/          settings.yaml (city, hosts, station, model names)
+├── .github/       GitHub Actions workflows (hourly feature pipeline)
 ├── docs/            data sources, issues log, report
 ├── notebooks/       exploration and EDA
+├── pipelines/     runnable pipelines (feature_pipeline.py)
 ├── scripts/         helper scripts (secret check)
 ├── tests/         unit tests (pytest), no internet or keys needed
 ├── src/
@@ -94,6 +96,13 @@ Open-Meteo, which needs no key):
 python -m src.features.dataset --days 3
 ```
 
+Run the hourly feature pipeline once without writing anything (`--dry-run`), then for real:
+
+```powershell
+python -m pipelines.feature_pipeline --dry-run
+python -m pipelines.feature_pipeline --wait
+```
+
 Run the tests:
 
 ```powershell
@@ -110,6 +119,7 @@ Before every commit, check that no key has leaked into a project file:
 
 - [Data sources](docs/data_sources.md)
 - [Imputation](docs/imputation.md)
+- [Feature Store and hourly pipeline](docs/feature_store.md)
 - [Issues and fixes](docs/ISSUES.md)
 
 ## License
