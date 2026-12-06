@@ -126,7 +126,38 @@ From 2022-12-01 to 2026-12-05, `us_aqi` has **no missing hours** (35,184 of 35,1
 limit is the Air Quality API, which starts in August 2022. Weather goes back further, but we keep
 one shared window so all six metrics are trained on the same hours and seasons.
 
-## 5. Free-tier limits
+## 5. Common schema (one row per UTC hour)
+
+Built by `src/features/dataset.py` (`build_hourly(start, end)`): raw tables from each client
+(`src/ingestion/`) -> fusion (`src/features/fusion.py`) -> imputation (`src/features/imputation.py`).
+
+| Column | Unit | From | Role |
+|---|---|---|---|
+| `time` (index) | UTC hour | observation time floored to the hour | key |
+| `temp_c` | °C | Open-Meteo `temperature_2m` | target |
+| `humidity_pct` | % | Open-Meteo `relative_humidity_2m` | target |
+| `precip_mm` | mm in the hour | Open-Meteo `precipitation` | target |
+| `rain_occurred` | 0/1 | `precip_mm` >= 0.1 | target for rain probability |
+| `uv_index` | index | Open-Meteo `uv_index` | target |
+| `wind_speed_ms` | m/s | Open-Meteo `wind_speed_10m` | target |
+| `wind_dir_deg` (+ `wind_dir_sin`, `wind_dir_cos`) | degrees | Open-Meteo `wind_direction_10m` | target |
+| `aqi_us` | US AQI 0-500 | Open-Meteo `us_aqi` | target |
+| `wind_gust_ms`, `dew_point_c`, `cloud_cover_pct`, `pressure_hpa`, `is_day` | m/s, °C, %, hPa, 0/1 | Open-Meteo | feature |
+| `pm2_5`, `pm10`, `no2`, `o3`, `so2`, `co`, `dust` | µg/m³ | Open-Meteo Air Quality | feature |
+| `owm_temp_c`, `owm_humidity_pct`, `owm_pressure_hpa`, `owm_rain_mm`, `owm_wind_speed_ms`, `owm_wind_dir_deg`, `owm_cloud_pct` | as named | OpenWeather Current Weather | feature (live only) |
+| `owm_pm2_5`, `owm_pm10`, `owm_no2`, `owm_o3`, `owm_so2`, `owm_co`, `owm_nh3` | µg/m³ | OpenWeather Air Pollution | feature (history and live) |
+| `owm_aqi_1_5` | 1-5 | OpenWeather Air Pollution | feature (never mixed with US AQI) |
+| `owm_us_aqi` | US AQI 0-500 | computed from `owm_pm2_5`, `owm_pm10` (EPA, 24 h mean) | feature, AQI backup |
+| `aqicn_aqi`, `aqicn_pm25_sub`, `aqicn_pm10_sub`, `aqicn_temp_c`, `aqicn_humidity_pct`, `aqicn_dominant`, `aqicn_age_h`, `aqicn_station_idx` | as named | AQICN Amritsar | feature (live only) |
+| `<target>_imputed`, `<target>_fill` | flag, rule | imputation | quality flags |
+
+**Fusion rules** (`src/features/fusion.py`): every reading is placed at its observation hour
+(UTC), never its fetch hour; two readings from one source in the same hour keep the later one;
+sources are never averaged; when the live Forecast API and the Historical Forecast API both
+cover an hour, the live value wins (it is what the hourly pipeline sees); future forecast
+hours are dropped, so a forecast is never stored as an observation.
+
+## 6. Free-tier limits
 
 | Service | Limit (as published by the provider; re-check if plans change) | Our expected use |
 |---|---|---|
@@ -139,7 +170,7 @@ one shared window so all six metrics are trained on the same hours and seasons.
 | GitHub Actions | Unlimited minutes for public repositories; about 2,000 minutes a month for private ones | Hourly runs: the repository must be public before the hourly schedule starts |
 | Streamlit Community Cloud | Free; idle apps go to sleep | Dashboard |
 
-## 6. LLM providers
+## 7. LLM providers
 
 | Role | Provider and model | Test latency |
 |---|---|---|

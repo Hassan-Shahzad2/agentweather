@@ -7,8 +7,9 @@ AgentWeather forecasts six metrics for the next 24 hours on a fully managed, ser
 stack. A LangGraph agent layer produces the forecasts, writes hazard alerts and a news-style
 weather report, and watches for data and model drift. Every agent decision is logged.
 
-> **Status:** Phase 0 (setup and data source checks) is complete. The system is being built
-> phase by phase; this README is updated as each phase lands.
+> **Status:** Phase 0 (setup and data source checks) and Phase 1 (ingestion, fusion,
+> imputation) are complete. The system is being built phase by phase; this README is updated
+> as each phase lands.
 
 ## Metrics
 
@@ -58,6 +59,7 @@ agentweather/
 ├── docs/            data sources, issues log, report
 ├── notebooks/       exploration and EDA
 ├── scripts/         helper scripts (secret check)
+├── tests/         unit tests (pytest), no internet or keys needed
 ├── src/
 │   ├── ingestion/   one client per data source
 │   ├── features/    fusion, imputation, feature engineering
@@ -85,6 +87,19 @@ Copy-Item .env.example .env
 Fill in the keys in `.env` (OpenWeather, AQICN, Hopsworks, OpenAI, Groq). The same names are
 stored as GitHub Actions secrets for the automated pipelines.
 
+Build the fused hourly table for the last 3 days and print a summary (`--no-keys` uses only
+Open-Meteo, which needs no key):
+
+```powershell
+python -m src.features.dataset --days 3
+```
+
+Run the tests:
+
+```powershell
+python -m pytest
+```
+
 Before every commit, check that no key has leaked into a project file:
 
 ```powershell
@@ -94,6 +109,7 @@ Before every commit, check that no key has leaked into a project file:
 ## Documentation
 
 - [Data sources](docs/data_sources.md)
+- [Imputation](docs/imputation.md)
 - [Issues and fixes](docs/ISSUES.md)
 
 ## License
