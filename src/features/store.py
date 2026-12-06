@@ -28,6 +28,7 @@ SNAPSHOT_SOURCES = {"owm_weather", "aqicn"}
 RAW_KEY = ["city", "source", "variable", "ts"]
 FEATURE_KEY = ["city", "ts"]
 META = {"source", "observed_at", "fetched_at"}
+TABLE_FORMAT = "HUDI"
 INT_FEATURES = {"ts", "hour_local", "day_of_week", "day_of_month", "month", "is_weekend", "rain_occurred"}
 
 
@@ -210,12 +211,16 @@ class HopsworksStore(Store):
             self._fs = project.get_feature_store()
         return self._fs
 
-    def _group(self, name, key, description, create: bool):
+    def _group(self, name, key, description, create: bool, precombine: str | None = None):
         if not create:
             return self.fs.get_feature_group(name, version=VERSION)  # None if it does not exist yet
+        # HUDI: Hopsworks writes the data with its own job, so no extra library is needed on the
+        # client. The default (DELTA) needs a library that only installs on Linux and Apple-chip
+        # Macs, so it fails on Windows. Same format everywhere: PC and GitHub Actions.
         return self.fs.get_or_create_feature_group(
             name=name, version=VERSION, primary_key=key, event_time="time",
-            description=description, online_enabled=False)
+            description=description, online_enabled=False, time_travel_format=TABLE_FORMAT,
+            hudi_precombine_key=precombine)
 
     def _read(self, name, start, end):
         fg = self._group(name, None, None, create=False)
@@ -228,10 +233,10 @@ class HopsworksStore(Store):
                 df[c] = pd.to_datetime(df[c], utc=True)
         return df
 
-    def _write(self, name, key, description, rows):
+    def _write(self, name, key, description, rows, precombine=None):
         if rows.empty:
             return
-        fg = self._group(name, key, description, create=True)
+        fg = self._group(name, key, description, create=True, precombine=precombine)
         fg.insert(rows, write_options={"wait_for_job": self.wait})
 
     def read_raw(self, start, end):
@@ -239,7 +244,8 @@ class HopsworksStore(Store):
 
     def write_raw(self, rows):
         self._write(RAW_FG, RAW_KEY, "Raw values from every source, one row per value "
-                    "(city, source, variable, observed hour). Snapshots are written once.", rows)
+                    "(city, source, variable, observed hour). Snapshots are written once.", rows,
+                    precombine="fetched_at")  # same key twice: the later fetch wins
 
     def write_features(self, rows):
         self._write(FEATURES_FG, FEATURE_KEY, "Hourly fused, imputed and engineered features "

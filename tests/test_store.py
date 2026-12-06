@@ -55,3 +55,27 @@ def test_memory_store_upserts_by_key():
     s.write_features(to_feature_rows(pd.DataFrame({"temp_c": [1.0, 2.0]}, index=idx), "Lahore", ["temp_c"]))
     s.write_features(to_feature_rows(pd.DataFrame({"temp_c": [5.0]}, index=idx[1:]), "Lahore", ["temp_c"]))
     assert s.features["temp_c"].tolist() == [1.0, 5.0]
+
+
+def test_hopsworks_groups_use_hudi_and_the_right_keys():
+    from src.features.store import HopsworksStore
+
+    calls = []
+
+    class FakeGroup:
+        def insert(self, rows, write_options=None):
+            calls.append(("insert", len(rows), write_options))
+
+    class FakeFS:
+        def get_or_create_feature_group(self, **kw):
+            calls.append(kw)
+            return FakeGroup()
+
+    store = HopsworksStore()
+    store._fs = FakeFS()
+    raw = to_raw_long([snap(161, "2026-12-06 07:07")], "Lahore")
+    store.write_raw(raw)
+    meta = calls[0]
+    assert meta["time_travel_format"] == "HUDI" and meta["primary_key"] == ["city", "source", "variable", "ts"]
+    assert meta["hudi_precombine_key"] == "fetched_at" and meta["event_time"] == "time"
+    assert calls[1] == ("insert", 2, {"wait_for_job": False})

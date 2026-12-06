@@ -29,6 +29,12 @@ late or skipped is repaired by the next one, and late data is picked up.
 Both groups are offline only (`online_enabled=False`): the models read history in batches, and
 offline storage has no limits on long text columns.
 
+Table format: **HUDI**. Hopsworks' default (DELTA) writes from the client and needs a library
+that only installs on Linux and Apple-chip Macs, so it fails on Windows. With HUDI the client
+sends the rows and a Hopsworks job writes them, the same way from a Windows PC and from GitHub
+Actions. In `raw_observations`, `fetched_at` decides which row wins when the same key arrives
+twice (the later fetch).
+
 ## Raw data rules ("never overwrite raw data with cleaned values")
 
 - Raw values are stored exactly as the source sent them, in long form: one row per value.
