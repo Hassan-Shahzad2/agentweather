@@ -1,2 +1,101 @@
-# agentweather
-Lahore weather and air-quality forecasting with an agentic LangGraph layer 
+# AgentWeather
+
+Agentic multi-metric weather and air-quality forecasting for **Lahore, Pakistan**.
+10Pearls SHINE Internship, Cohort 10.
+
+AgentWeather forecasts six metrics for the next 24 hours on a fully managed, serverless and free
+stack. A LangGraph agent layer produces the forecasts, writes hazard alerts and a news-style
+weather report, and watches for data and model drift. Every agent decision is logged.
+
+> **Status:** Phase 0 (setup and data source checks) is complete. The system is being built
+> phase by phase; this README is updated as each phase lands.
+
+## Metrics
+
+| Metric | Unit |
+|---|---|
+| Air Quality Index | US AQI (0-500) |
+| Temperature | °C |
+| Precipitation | mm, and rain probability (%) |
+| Humidity | % |
+| UV index | index |
+| Wind | speed (m/s) and direction (°) |
+
+## Architecture
+
+1. **Feature pipeline** (hourly, GitHub Actions): fetches weather and pollution data, fuses and
+   time-aligns the sources, imputes gaps, computes features, and stores raw observations and
+   features in the Hopsworks Feature Store.
+2. **Training pipeline** (daily, and when the Drift Agent asks): trains statistical, classical ML
+   and deep learning models against a naive baseline, and registers a new model only if it beats
+   the current one on validation.
+3. **Agent layer** (LangGraph): Forecast, Alert, Weather Report and Drift agents in one graph,
+   sharing state through the Forecast Ledger.
+4. **Dashboard** (Streamlit): a public weather-report website with forecasts, the report, agent
+   activity, model insights and monitoring.
+
+## Data sources
+
+| Source | Used for |
+|---|---|
+| Open-Meteo Forecast and Historical Forecast APIs | Temperature, humidity, precipitation, wind and UV (history and live) |
+| Open-Meteo Air Quality API | US AQI, PM2.5 and PM10 (history and live) |
+| OpenWeather Current Weather and Air Pollution APIs | Second source for weather and pollutant concentrations |
+| AQICN | Nearest live station (Amritsar, about 50 km away) as a regional AQI feature and cross-check |
+
+Details, units, history depth and the reasons behind each choice: [`docs/data_sources.md`](docs/data_sources.md).
+
+## Tech stack
+
+Python, scikit-learn, TensorFlow or PyTorch, SARIMAX or Prophet, Hopsworks (Feature Store and
+Model Registry), LangGraph, OpenAI and Groq LLM APIs, GitHub Actions, Streamlit, SHAP, Git.
+
+## Project structure
+
+```
+agentweather/
+├── config/          settings.yaml (city, hosts, station, model names)
+├── docs/            data sources, issues log, report
+├── notebooks/       exploration and EDA
+├── scripts/         helper scripts (secret check)
+├── src/
+│   ├── ingestion/   one client per data source
+│   ├── features/    fusion, imputation, feature engineering
+│   ├── training/    models, evaluation, registry
+│   ├── agents/      LangGraph graph and agents
+│   ├── monitoring/  drift detection and logging
+│   └── utils/       configuration and shared helpers
+├── requirements.txt
+└── .env.example     names of the required keys (values stay private)
+```
+
+## Setup (Windows, PowerShell)
+
+Requires Python 3.11.
+
+```powershell
+git clone https://github.com/Hassan-Shahzad2/agentweather.git
+cd agentweather
+py -3.11 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+Copy-Item .env.example .env
+```
+
+Fill in the keys in `.env` (OpenWeather, AQICN, Hopsworks, OpenAI, Groq). The same names are
+stored as GitHub Actions secrets for the automated pipelines.
+
+Before every commit, check that no key has leaked into a project file:
+
+```powershell
+.\scripts\check_secrets.ps1
+```
+
+## Documentation
+
+- [Data sources](docs/data_sources.md)
+- [Issues and fixes](docs/ISSUES.md)
+
+## License
+
+MIT
