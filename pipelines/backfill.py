@@ -159,7 +159,8 @@ def main(argv=None) -> int:
             return 0 if check(HopsworksStore(), a.start, a.end) else 1
         stats = run_backfill(HopsworksStore(wait=True), a.start, a.end, keyed=not a.no_keys,
                              batch_months=a.batch_months, dry_run=a.dry_run)
-        print(f"Done: {stats['written_hours']:,} hours written, {stats['skipped_hours']:,} skipped")
+        verb = "computed (dry run, nothing written)" if a.dry_run else "written"
+        print(f"Done: {stats['written_hours']:,} hours {verb}, {stats['skipped_hours']:,} skipped")
     except Exception as e:  # noqa: BLE001 - any failure must give a non-zero exit code
         print(f"FAILED: {type(e).__name__}: {e}", file=sys.stderr)
         return 1
