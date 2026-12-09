@@ -261,14 +261,21 @@ class HopsworksStore(Store):
         try:
             job = self._project.get_job_api().get_job(
                 f"{name}_{GROUP_VERSIONS[name]}_offline_fg_materialization")
-            last = max(job.get_executions(), key=lambda e: e.id)
-            _, err = last.download_logs()
-            lines = open(err, encoding="utf-8", errors="replace").read().splitlines()
-            keep = [ln for ln in lines if any(w in ln for w in ("Exception", "Error", "Caused by"))]
-            print(f"--- Hopsworks job log ({name}, execution {last.id}): error lines ---")
-            print("\n".join(keep[:40]) or "(none)")
-            print("--- last 30 lines ---")
-            print("\n".join(lines[-30:]))
+            runs = job.get_executions()
+            failed = [e for e in runs if str(e.final_status).upper() == "FAILED"] or runs
+            last = max(failed, key=lambda e: str(e.submission_time))
+            print(f"--- Hopsworks job log ({name}, execution {last.id}, submitted "
+                  f"{last.submission_time}, {last.final_status}) ---")
+            for label, path in zip(("stdout", "stderr"), last.download_logs()):
+                if not path:
+                    continue
+                lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
+                keep = [ln for ln in lines
+                        if any(w in ln for w in (" ERROR ", "Exception", "Caused by", "Error:"))]
+                print(f"[{label}] {len(lines)} lines, error lines:")
+                print("\n".join(ln[:400] for ln in keep[:40]) or "(none)")
+                print(f"[{label}] last 15 lines:")
+                print("\n".join(ln[:400] for ln in lines[-15:]))
         except Exception as e:  # noqa: BLE001
             print(f"(could not read the Hopsworks job log: {type(e).__name__}: {e})")
 
