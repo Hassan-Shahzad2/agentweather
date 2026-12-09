@@ -76,7 +76,7 @@ def fetch_air_pollution_history(start: datetime, end: datetime) -> pd.DataFrame:
     """Hourly pollutant concentrations between two UTC datetimes (free, from 2020-11-27)."""
     parts = []
     t0, t1 = int(pd.Timestamp(start).timestamp()), int(pd.Timestamp(end).timestamp())
-    step = 90 * 24 * 3600  # 90-day pieces
+    step = 30 * 24 * 3600  # 30-day pieces: big requests timed out during the backfill
     while t0 <= t1:
         stop = min(t0 + step - 1, t1)
         parts.append(parse_air_pollution(
