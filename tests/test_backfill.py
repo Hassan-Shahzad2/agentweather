@@ -74,3 +74,14 @@ def test_backfill_creates_training_view_but_dry_run_does_not(monkeypatch):
     bf.run_backfill(Spy(), START, END, batch_months=2)
     labels, extras = calls[0]
     assert "target_aqi_us" in labels and "target_time" in extras
+
+
+def test_batch_with_features_but_no_targets_is_redone(monkeypatch):
+    monkeypatch.setattr(fp, "fetch_raw", fake_fetch)
+    s = MemoryStore()
+    bf.run_backfill(s, START, END, batch_months=2)
+    s.targets = s.targets.iloc[0:0]                      # as if the targets write had failed
+    assert not bf.check(s, START, END)
+    again = bf.run_backfill(s, START, END, batch_months=2)
+    assert again["written_hours"] == bf.hours_in(START, END)
+    assert bf.check(s, START, END)

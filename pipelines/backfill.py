@@ -69,8 +69,12 @@ def run_backfill(store: Store, start=BACKFILL_START, end=None, keyed: bool = Tru
         a, b = batch[0][0], batch[-1][1]
         label = f"[{n}/{len(batches)}] {a:%Y-%m-%d} -> {b:%Y-%m-%d}"
         if not dry_run:
+            # Complete only if BOTH the features and the targets are there: a write can fail
+            # between the two tables (the features of a batch saved, its targets not).
+            last_issue = b - pd.Timedelta(hours=HORIZON_HOURS)
             have = store.stored_hours(a, b)
-            if len(have) >= hours_in(a, b):
+            have_t = store.stored_target_hours(a, last_issue) if last_issue >= a else set()
+            if len(have) >= hours_in(a, b) and len(have_t) >= max(hours_in(a, last_issue), 0):
                 print(f"{label}: already stored, skipped")
                 stats["skipped_hours"] += hours_in(a, b)
                 continue
@@ -121,9 +125,16 @@ def check(store: Store, start=BACKFILL_START, end=None) -> bool:
     ok &= dupes == 0 and not missing
 
     tdupes = int(t["ts"].duplicated().sum()) if not t.empty else 0
-    print(f"weather_targets: {len(t):,} rows, {tdupes} duplicate hours "
-          f"(the newest {HORIZON_HOURS} hours have none: forecast only)")
-    ok &= tdupes == 0
+    last_issue = end - pd.Timedelta(hours=HORIZON_HOURS)
+    want_t = set(((pd.date_range(start, last_issue, freq="h") - pd.Timestamp("1970-01-01", tz="UTC"))
+                  // pd.Timedelta(seconds=1)).astype("int64"))
+    missing_t = sorted(want_t - (set(t["ts"]) if not t.empty else set()))
+    print(f"weather_targets: {len(t):,} rows, {tdupes} duplicate hours, {len(missing_t)} missing "
+          f"issue hours (the newest {HORIZON_HOURS} hours have none: forecast only)")
+    if missing_t:
+        first = pd.to_datetime(missing_t[:5], unit="s", utc=True)
+        print(f"  first missing: {', '.join(str(x) for x in first)}")
+    ok &= tdupes == 0 and not missing_t
 
     if not f.empty and not t.empty:
         fi = f.set_index("ts")

@@ -189,6 +189,11 @@ class Store(ABC):
         f = self.read_features(start, end)
         return set(f["ts"].astype("int64")) if not f.empty else set()
 
+    def stored_target_hours(self, start: pd.Timestamp, end: pd.Timestamp) -> set[int]:
+        """Issue hours (ts) between start and end that already have a target row."""
+        t = self.read_targets(start, end)
+        return set(t["ts"].astype("int64")) if not t.empty else set()
+
 
 class MemoryStore(Store):
     """Same behaviour as Hopsworks (upsert by key), kept in memory. Used by the tests."""
@@ -344,6 +349,10 @@ class HopsworksStore(Store):
     def stored_hours(self, start, end):
         f = self._read(FEATURES_FG, start, end, columns=["ts"])  # only the key: fast
         return set(f["ts"].astype("int64")) if not f.empty else set()
+
+    def stored_target_hours(self, start, end):
+        t = self._read(TARGETS_FG, start, end, columns=["ts"])
+        return set(t["ts"].astype("int64")) if not t.empty else set()
 
     def write_targets(self, rows):
         self._write(TARGETS_FG, FEATURE_KEY, "24-hours-ahead targets for each issue hour t: "
