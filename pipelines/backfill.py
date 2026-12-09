@@ -106,8 +106,13 @@ def run_backfill(store: Store, start=BACKFILL_START, end=None, keyed: bool = Tru
 
 def check(store: Store, start=BACKFILL_START, end=None) -> bool:
     """Validate the Feature Store: one row per hour, targets match, imputed shares."""
+    given_end = end
     start, end = window(utc_hour(start), end)
     f = store.read_features(start, end)
+    if given_end is None and not f.empty:
+        # No end given: check up to the newest stored hour. The clock may have passed the next
+        # hour since the last write, and that hour is not "missing", just not computed yet.
+        end = min(end, pd.to_datetime(int(f["ts"].max()), unit="s", utc=True))
     t = store.read_targets(start - pd.Timedelta(hours=HORIZON_HOURS), end)
     expected = hours_in(start, end)
     ok = True
