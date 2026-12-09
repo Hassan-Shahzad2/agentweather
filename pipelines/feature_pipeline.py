@@ -1,7 +1,8 @@
-"""Hourly feature pipeline: fetch -> store raw -> fuse -> impute -> features -> store features.
+"""Hourly feature pipeline: fetch -> store raw -> fuse -> impute -> features -> targets -> store.
 
 GitHub Actions runs it every hour with no arguments: it (re)processes the last 24 completed
-hours. Re-running is safe: rows are upserted by key, so an hour is updated, never duplicated.
+hours, and writes the targets of the 24 issue hours whose t + 24 h is now known.
+Re-running is safe: rows are upserted by key, so an hour is updated, never duplicated.
 The same script does the historical backfill (Phase 3) with --start and --end.
 
     python -m pipelines.feature_pipeline                       # last 24 hours (the hourly job)
@@ -16,6 +17,7 @@ from __future__ import annotations
 import argparse
 import sys
 import time
+from dataclasses import dataclass
 from functools import lru_cache
 
 import numpy as np
@@ -26,6 +28,8 @@ from src.features.engineering import WARMUP_HOURS, add_asof_snapshot, add_featur
 from src.features.imputation import TARGETS, imputation_report
 from src.features.store import (HopsworksStore, Store, city_name, from_raw_long, merge_raw,
                                 new_raw_rows, to_feature_rows, to_raw_long)
+from src.features.targets import COLUMNS as TARGET_ROW_COLUMNS
+from src.features.targets import HORIZON_HOURS, check_targets, make_targets
 from src.ingestion import aqicn, open_meteo, openweather
 
 DEFAULT_HOURS = 24
@@ -37,14 +41,13 @@ def utc_hour(t) -> pd.Timestamp:
     return (t.tz_localize("UTC") if t.tzinfo is None else t.tz_convert("UTC")).floor("h")
 
 
-def transform(raw: list[pd.DataFrame], warm: pd.Timestamp, start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:
-    """Raw tables -> the final hourly feature table for [start, end]."""
+def transform(raw: list[pd.DataFrame], warm: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:
+    """Raw tables -> the full hourly feature table from warm to end (trim it afterwards)."""
     df = prepare(raw, warm, end)
     sources = df.attrs.get("sources", [])  # pandas drops .attrs when tables are joined
     aq = [f for f in raw if not f.empty and f["source"].iloc[0] == "aqicn"]
     df = add_asof_snapshot(df, aq[0] if aq else None, "aqicn", ASOF_COLUMNS)
     df = add_features(df)
-    df = df.loc[start:end].copy()
     df.attrs["sources"] = sources
     return df
 
@@ -68,53 +71,82 @@ def feature_columns() -> list[str]:
     raw = [sample("open_meteo_weather_hist", open_meteo.WEATHER_VARS.values()),
            sample("open_meteo_air", open_meteo.AIR_VARS.values()),
            sample("owm_air", owm_air), sample("owm_weather", owm_weather), sample("aqicn", aqicn_cols)]
-    df = transform(raw, idx[0], idx[-1], idx[-1])
+    df = transform(raw, idx[0], idx[-1]).iloc[[-1]]
     return [c for c in df.columns if df[c].dtype != object or c.endswith("_fill")]
 
 
-def run(store: Store, start=None, end=None, keyed: bool = True, dry_run: bool = False) -> pd.DataFrame:
+@dataclass
+class Result:
+    raw: pd.DataFrame        # raw values to write (new or updated)
+    features: pd.DataFrame   # one row per hour in [start, end]
+    targets: pd.DataFrame    # one row per issue hour whose t + 24 h is in [start, end]
+    table: pd.DataFrame      # the full hourly table (warm-up included), for checks
+
+
+def window(start=None, end=None, hours: int = DEFAULT_HOURS) -> tuple[pd.Timestamp, pd.Timestamp]:
     now = pd.Timestamp.now(tz="UTC").floor("h")
     end = min(utc_hour(end) if end is not None else now, now)   # latest completed hour
-    start = utc_hour(start) if start is not None else end - pd.Timedelta(hours=DEFAULT_HOURS - 1)
+    start = utc_hour(start) if start is not None else end - pd.Timedelta(hours=hours - 1)
     if start > end:
         raise ValueError(f"start {start} is after end {end}")
+    return start, end
+
+
+def compute(store: Store, start: pd.Timestamp, end: pd.Timestamp, keyed: bool = True,
+            read_stored: bool = True) -> Result:
+    """Everything except writing: fetch, merge with stored raw, features, targets, checks."""
     warm = start - pd.Timedelta(hours=WARMUP_HOURS)
     city = city_name()
-    print(f"Processing {start} -> {end} UTC ({int((end - start) / pd.Timedelta(hours=1)) + 1} hours, "
-          f"warm-up from {warm})")
 
     t0 = time.time()
     fresh = to_raw_long(fetch_raw(warm, end, keyed=keyed), city)
-    print(f"Fetched {len(fresh):,} raw values from {fresh['source'].nunique()} sources "
+    print(f"  fetched {len(fresh):,} raw values from {fresh['source'].nunique()} sources "
           f"in {time.time() - t0:.1f} s")
-
-    stored = store.read_raw(warm, end) if not dry_run else pd.DataFrame()
-    print(f"Read {len(stored):,} stored raw values for the window")
-    to_write = new_raw_rows(fresh, stored)
+    stored = store.read_raw(warm, end) if read_stored else pd.DataFrame()
+    if read_stored:
+        print(f"  read {len(stored):,} stored raw values for the window")
     raw_all = merge_raw(stored, fresh)
 
-    df = transform(from_raw_long(raw_all, SOURCE_ORDER), warm, start, end)
-    rows = to_feature_rows(df, city, feature_columns())
+    table = transform(from_raw_long(raw_all, SOURCE_ORDER), warm, end)
+    features = to_feature_rows(table.loc[start:end], city, feature_columns())
+    # Issue hours whose label hour (t + 24 h) falls inside [start, end] get their targets now.
+    horizon = pd.Timedelta(hours=HORIZON_HOURS)
+    targets = make_targets(table, max(start - horizon, warm), end - horizon)
+    check_targets(table, targets)
+    target_rows = to_feature_rows(targets, city, TARGET_ROW_COLUMNS)
 
     expected = int((end - start) / pd.Timedelta(hours=1)) + 1
-    if len(rows) != expected or rows["ts"].duplicated().any():
-        raise RuntimeError(f"expected {expected} unique hours, got {len(rows)}")
-    missing = {c: int(rows[c].isna().sum()) for c in TARGETS if rows[c].isna().any()}
+    if len(features) != expected or features["ts"].duplicated().any():
+        raise RuntimeError(f"expected {expected} unique hours, got {len(features)}")
+    missing = {c: int(features[c].isna().sum()) for c in TARGETS if features[c].isna().any()}
     if missing:
         raise RuntimeError(f"targets still missing after imputation: {missing}")
+    return Result(new_raw_rows(fresh, stored), features, target_rows, table)
 
-    print(f"Sources: {', '.join(df.attrs.get('sources', []))}")
-    print(f"Feature rows: {len(rows)} x {rows.shape[1]} columns")
-    print(imputation_report(df).to_string())
+
+def write(store: Store, r: Result) -> None:
+    t0 = time.time()
+    store.write_raw(r.raw)
+    store.write_features(r.features)
+    store.write_targets(r.targets)
+    print(f"  wrote {len(r.raw):,} raw values, {len(r.features)} feature rows and "
+          f"{len(r.targets)} target rows in {time.time() - t0:.1f} s")
+
+
+def run(store: Store, start=None, end=None, keyed: bool = True, dry_run: bool = False) -> pd.DataFrame:
+    start, end = window(start, end)
+    print(f"Processing {start} -> {end} UTC ({int((end - start) / pd.Timedelta(hours=1)) + 1} hours, "
+          f"warm-up {WARMUP_HOURS} h)")
+    r = compute(store, start, end, keyed=keyed, read_stored=not dry_run)
+    print(f"Sources: {', '.join(r.table.attrs.get('sources', []))}")
+    print(f"Feature rows: {len(r.features)} x {r.features.shape[1]} columns; "
+          f"target rows: {len(r.targets)}")
+    print(imputation_report(r.table.loc[start:end]).to_string())
     if dry_run:
         print("Dry run: nothing written.")
-        return rows
-
-    t0 = time.time()
-    store.write_raw(to_write)
-    store.write_features(rows)
-    print(f"Wrote {len(to_write):,} raw values and {len(rows)} feature rows in {time.time() - t0:.1f} s")
-    return rows
+        return r.features
+    write(store, r)
+    return r.features
 
 
 def main(argv=None) -> int:

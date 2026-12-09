@@ -27,12 +27,16 @@ from src.utils.config import get_secret, get_settings
 # HUDI merge crashed comparing it (Long.compareTo in shouldKeepNewerRecord). v2 uses whole
 # numbers (Unix seconds): fetched_ts for raw rows, computed_ts for feature rows.
 RAW_FG, FEATURES_FG, VERSION = "raw_observations", "weather_features", 2
+# Targets are new in Phase 3, so they start at version 1. Each group keeps its own version.
+TARGETS_FG, TARGETS_VERSION = "weather_targets", 1
+TRAINING_VIEW, TRAINING_VIEW_VERSION = "weather_training", 1
+GROUP_VERSIONS = {RAW_FG: VERSION, FEATURES_FG: VERSION, TARGETS_FG: TARGETS_VERSION}
 SNAPSHOT_SOURCES = {"owm_weather", "aqicn"}
 RAW_KEY = ["city", "source", "variable", "ts"]
 FEATURE_KEY = ["city", "ts"]
 META = {"source", "observed_at", "fetched_at"}
 TABLE_FORMAT = "HUDI"
-INT_FEATURES = {"ts", "computed_ts", "hour_local", "day_of_week", "day_of_month", "month", "is_weekend", "rain_occurred"}
+INT_FEATURES = {"ts", "computed_ts", "target_rain_occurred", "hour_local", "day_of_week", "day_of_month", "month", "is_weekend", "rain_occurred"}
 
 
 def city_name() -> str:
@@ -136,6 +140,7 @@ def to_feature_rows(df: pd.DataFrame, city: str, columns: list[str]) -> pd.DataF
     because Hopsworks rejects inserts whose schema changes.
     """
     out = df.reindex(columns=columns).copy()
+    stamps = [c for c in out.columns if pd.api.types.is_datetime64_any_dtype(out[c])]  # e.g. target_time
     out.index.name = "time"
     out = out.reset_index()
     out.insert(0, "city", city)
@@ -143,7 +148,7 @@ def to_feature_rows(df: pd.DataFrame, city: str, columns: list[str]) -> pd.DataF
     # When this row was computed: on a re-run the newer row wins in Hopsworks.
     out.insert(3, "computed_ts", int(pd.Timestamp.now(tz="UTC").timestamp()))
     for c in out.columns:
-        if c in ("city", "time"):
+        if c in ("city", "time") or c in stamps:
             continue
         if c.endswith("_fill"):
             out[c] = out[c].fillna("").astype(str)
@@ -169,6 +174,17 @@ class Store(ABC):
     @abstractmethod
     def read_features(self, start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame: ...
 
+    @abstractmethod
+    def write_targets(self, rows: pd.DataFrame) -> None: ...
+
+    @abstractmethod
+    def read_targets(self, start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame: ...
+
+    def stored_hours(self, start: pd.Timestamp, end: pd.Timestamp) -> set[int]:
+        """Hours (ts) between start and end that already have a feature row."""
+        f = self.read_features(start, end)
+        return set(f["ts"].astype("int64")) if not f.empty else set()
+
 
 class MemoryStore(Store):
     """Same behaviour as Hopsworks (upsert by key), kept in memory. Used by the tests."""
@@ -176,6 +192,7 @@ class MemoryStore(Store):
     def __init__(self):
         self.raw = pd.DataFrame()
         self.features = pd.DataFrame()
+        self.targets = pd.DataFrame()
 
     @staticmethod
     def _upsert(table, rows, key):
@@ -203,6 +220,12 @@ class MemoryStore(Store):
     def read_features(self, start, end):
         return self._window(self.features, start, end)
 
+    def write_targets(self, rows):
+        self.targets = self._upsert(self.targets, rows, FEATURE_KEY)
+
+    def read_targets(self, start, end):
+        return self._window(self.targets, start, end)
+
 
 class HopsworksStore(Store):
     """The real Feature Store. Logs in once, on first use, with HOPSWORKS_API_KEY."""
@@ -225,22 +248,24 @@ class HopsworksStore(Store):
         return self._fs
 
     def _group(self, name, key, description, create: bool, precombine: str | None = None):
+        version = GROUP_VERSIONS[name]
         if not create:
-            return self.fs.get_feature_group(name, version=VERSION)  # None if it does not exist yet
+            return self.fs.get_feature_group(name, version=version)  # None if it does not exist yet
         # HUDI: Hopsworks writes the data with its own job, so no extra library is needed on the
         # client. The default (DELTA) needs a library that only installs on Linux and Apple-chip
         # Macs, so it fails on Windows. Same format everywhere: PC and GitHub Actions.
         return self.fs.get_or_create_feature_group(
-            name=name, version=VERSION, primary_key=key, event_time="time",
+            name=name, version=version, primary_key=key, event_time="time",
             description=description, online_enabled=False, time_travel_format=TABLE_FORMAT,
             hudi_precombine_key=precombine)
 
-    def _read(self, name, start, end):
+    def _read(self, name, start, end, columns: list[str] | None = None):
         fg = self._group(name, None, None, create=False)
         if fg is None:
             return pd.DataFrame()
         a, b = int(pd.Timestamp(start).timestamp()), int(pd.Timestamp(end).timestamp())
-        df = fg.filter((fg.ts >= a) & (fg.ts <= b)).read()
+        query = fg.select(columns) if columns else fg.select_all()
+        df = query.filter((fg.ts >= a) & (fg.ts <= b)).read()
         for c in ("time", "observed_at", "fetched_at"):
             if c in df:
                 df[c] = pd.to_datetime(df[c], utc=True)
@@ -280,3 +305,34 @@ class HopsworksStore(Store):
 
     def read_features(self, start, end):
         return self._read(FEATURES_FG, start, end)
+
+    def stored_hours(self, start, end):
+        f = self._read(FEATURES_FG, start, end, columns=["ts"])  # only the key: fast
+        return set(f["ts"].astype("int64")) if not f.empty else set()
+
+    def write_targets(self, rows):
+        self._write(TARGETS_FG, FEATURE_KEY, "24-hours-ahead targets for each issue hour t: "
+                    "target_<metric> = metric at t + 24 h, with imputation flags. The newest 24 "
+                    "hours have no row (forecast only).", rows, precombine="computed_ts")
+
+    def read_targets(self, start, end):
+        return self._read(TARGETS_FG, start, end)
+
+    def ensure_training_view(self, label_columns: list[str], extra_columns: list[str]):
+        """Feature View joining weather_features with weather_targets on (city, ts).
+
+        Inner join: only hours that have a target, so forecast-only hours never reach training.
+        """
+        fv = self.fs.get_feature_view(TRAINING_VIEW, version=TRAINING_VIEW_VERSION)
+        if fv is not None:
+            return fv
+        features = self._group(FEATURES_FG, None, None, create=False)
+        targets = self._group(TARGETS_FG, None, None, create=False)
+        if features is None or targets is None:
+            raise RuntimeError("weather_features and weather_targets must exist before the Feature View")
+        query = features.select_all().join(targets.select(label_columns + extra_columns),
+                                           on=FEATURE_KEY, join_type="inner")
+        return self.fs.get_or_create_feature_view(
+            name=TRAINING_VIEW, version=TRAINING_VIEW_VERSION, query=query, labels=label_columns,
+            description="Training data: hourly features at issue time t joined with the targets "
+                        "at t + 24 h. Forecast-only hours (no target yet) are excluded.")

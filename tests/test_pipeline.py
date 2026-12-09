@@ -74,3 +74,21 @@ def test_failure_gives_exit_code_1(monkeypatch):
 def test_start_after_end_is_rejected():
     with pytest.raises(ValueError):
         fp.run(MemoryStore(), start=NOW, end=NOW - pd.Timedelta(hours=2))
+
+
+def test_targets_are_written_and_match_the_feature_row_24_hours_later(monkeypatch):
+    s = MemoryStore()
+    run_with(monkeypatch, s)
+    t, f = s.targets, s.features.set_index("ts")
+    assert len(t) == fp.DEFAULT_HOURS and not t.duplicated(["city", "ts"]).any()
+    # The label hours of these targets are the 24 processed hours.
+    assert (t["ts"] + 24 * 3600).tolist() == sorted(f.index)
+    row = t.iloc[0]
+    assert np.isclose(row["target_temp_c"], f.loc[row["ts"] + 24 * 3600, "temp_c"])
+
+
+def test_dry_run_writes_nothing(monkeypatch):
+    s = MemoryStore()
+    monkeypatch.setattr(fp, "fetch_raw", lambda *a, **k: fake_sources())
+    fp.run(s, dry_run=True)
+    assert s.features.empty and s.raw.empty and s.targets.empty
