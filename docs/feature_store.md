@@ -22,6 +22,10 @@ late or skipped is repaired by the next one, and late data is picked up.
 |---|---|---|---|---|
 | `raw_observations` | value (source, variable, observed hour) | city, source, variable, ts | time | about 400,000 |
 | `weather_features` | hour | city, ts | time | 8,760 |
+| `weather_targets` (v1) | issue hour t | city, ts | time | 8,760 |
+
+Feature View `weather_training` (v1) joins `weather_features` and `weather_targets` on
+(city, ts) with an inner join, so only hours that already have a target reach training.
 
 `ts` is the hour start in Unix seconds (UTC). The key always contains the hour: a key of only
 `city` would give every row the same key, and each insert would overwrite the last.
@@ -79,14 +83,47 @@ real observation hour, which is right for analysis. But at 10:00 a live forecast
 the readings fetched by 10:00, so the model features use `aqicn_*_latest` (as known at hour t)
 plus the age of that reading.
 
-## Targets (labels)
+## Targets (labels): `weather_targets`
 
-The plan suggests writing "the targets for hour t - 24" each hour. We get the same result
-without a separate table: the 24-hours-ahead label of hour t is simply the target value in the
-row of hour t + 24 in `weather_features`. As soon as the run for hour t + 24 writes its row, the
-label for hour t exists. Training (Phase 3 and 5) pairs the rows, and leaves out pairs where
-the label hour is imputed. One table means labels can never be duplicated or out of sync, and
-the same row is the actual value that Phase 7 compares forecasts with.
+`src/features/targets.py`. For each issue hour t: `target_<metric>` = the metric at t + 24 h,
+for `aqi_us, temp_c, precip_mm, rain_occurred, humidity_pct, uv_index, wind_speed_ms` and wind
+direction (`wind_dir_sin`, `wind_dir_cos`, `wind_dir_deg`). Each row also has `target_time`
+(t + 24 h) and the imputation flags of the target hour (`target_<metric>_imputed`,
+`target_any_imputed`), so training can leave out or down-weight labels that were filled in.
+
+- Built from the same hourly table as the features, on a complete hourly index (a gap raises
+  an error instead of silently pairing the wrong hours).
+- The newest 24 hours have no row: their future has not happened yet (forecast only).
+- Each hourly run writes the targets that became known in that run (issue hours t - 24 ...);
+  re-runs upsert the same keys, so labels are never duplicated.
+- `check_targets` re-checks 20 random rows: target(t) must equal the value at t + 24 h.
+
+A separate table (instead of pairing rows at training time) keeps the brief's
+feature-group/label split visible in Hopsworks and lets the Feature View do the join.
+
+## Backfill (Phase 3)
+
+`pipelines/backfill.py` runs the **same** `compute()` as the hourly job over 2022-08-05 -> now,
+so training and live data come from one code path.
+
+- The window is cut into calendar months, written in batches of 6 months (one download per
+  batch, then each month is computed from it). Each batch waits for Hopsworks to finish before
+  the next one, because two HUDI writes to one table at once can conflict.
+- Resumable: a batch whose hours are all stored already is skipped.
+- Months within the last 7 days also merge the stored live snapshots (OpenWeather now, AQICN).
+- At the end it creates the Feature View `weather_training`.
+- `--check` validates the store: no duplicate or missing hours, targets equal the value 24 h
+  later (200-row spot check), and the share of imputed hours per metric.
+
+```powershell
+python -m pipelines.backfill --dry-run --start 2026-11-01   # quick test, writes nothing
+python -m pipelines.backfill                                # full 4+ years
+python -m pipelines.backfill --check                        # validate
+```
+
+GitHub Actions: Actions -> backfill -> "Run workflow" (inputs: start, end, batch size,
+check only). It shares the `feature-store` lock with the hourly job, so they never write at
+the same time.
 
 ## Running it
 
@@ -107,3 +144,12 @@ GitHub Actions: Actions tab -> feature-pipeline -> "Run workflow" runs it by han
 - After 24 hours of hourly runs, compare real usage with the free-tier limits in
   docs/data_sources.md (Hopsworks storage, Actions minutes, API calls).
 - GitHub pauses schedules in public repositories after 60 days without a commit.
+- GitHub's free scheduler runs late or skips runs. In the first days the hourly schedule ran
+  only about twice a day, so the workflow now has two slots (minutes 17 and 47). Nothing
+  re-fetchable is lost (each run redoes 24 hours), but live snapshots (OpenWeather current,
+  AQICN) are only captured when a run happens.
+- Optional exact schedule: an outside scheduler (for example cron-job.org, free) can call
+  GitHub's "workflow_dispatch" API every hour:
+  `POST https://api.github.com/repos/<owner>/agentweather/actions/workflows/feature_pipeline.yml/dispatches`
+  with body `{"ref":"main"}` and a fine-grained token limited to this repository with only
+  "Actions: read and write". The token lives only in that scheduler, never in the repo.

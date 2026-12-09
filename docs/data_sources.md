@@ -157,11 +157,17 @@ sources are never averaged; when the live Forecast API and the Historical Foreca
 cover an hour, the live value wins (it is what the hourly pipeline sees); future forecast
 hours are dropped, so a forecast is never stored as an observation.
 
+**How the backfill uses the sources:** Open-Meteo Historical Forecast and Air Quality for all
+hours (downloaded in chunks, once per 6-month batch); OpenWeather Air Pollution history as a
+feature; the "now" sources (OpenWeather current weather, AQICN) only exist from the day the
+hourly job started, so for older hours those feature columns are empty and flagged as missing.
+Models must therefore not depend on them (Phase 5 checks this).
+
 ## 6. Free-tier limits
 
 | Service | Limit (as published by the provider; re-check if plans change) | Our expected use |
 |---|---|---|
-| Open-Meteo | Free for non-commercial use, fair use of about 10,000 calls a day | 3-4 calls an hour live; backfill in monthly chunks |
+| Open-Meteo | Free for non-commercial use, fair use of about 10,000 calls a day per IP address | 3-4 calls an hour live; backfill: one download per 6-month batch (a few dozen calls in total) |
 | OpenWeather (free plan) | 60 calls a minute, 1,000,000 a month | 2 calls an hour |
 | AQICN | Free token; fair-use rate limit | 1 call an hour |
 | Hopsworks (free plan) | 1 project; project quota 30 GB memory, 6 CPU cores; other quotas apply | Small hourly inserts |

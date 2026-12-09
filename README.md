@@ -8,8 +8,9 @@ stack. A LangGraph agent layer produces the forecasts, writes hazard alerts and 
 weather report, and watches for data and model drift. Every agent decision is logged.
 
 > **Status:** Phase 0 (setup and data source checks), Phase 1 (ingestion, fusion,
-> imputation) and Phase 2 (features, Feature Store, hourly pipeline) are complete. The system is being built phase by phase; this README is updated
-> as each phase lands.
+> imputation) and Phase 2 (features, Feature Store, hourly pipeline) are complete. Phase 3
+> (4-year backfill, 24-hours-ahead targets, training Feature View) is in review. The system is
+> built phase by phase; this README is updated as each phase lands.
 
 ## Metrics
 
@@ -56,10 +57,10 @@ Model Registry), LangGraph, OpenAI and Groq LLM APIs, GitHub Actions, Streamlit,
 ```
 agentweather/
 ├── config/          settings.yaml (city, hosts, station, model names)
-├── .github/       GitHub Actions workflows (hourly feature pipeline)
+├── .github/       GitHub Actions workflows (hourly features, backfill)
 ├── docs/            data sources, issues log, report
 ├── notebooks/       exploration and EDA
-├── pipelines/     runnable pipelines (feature_pipeline.py)
+├── pipelines/     runnable pipelines (feature_pipeline.py, backfill.py)
 ├── scripts/         helper scripts (secret check)
 ├── tests/         unit tests (pytest), no internet or keys needed
 ├── src/
@@ -119,7 +120,8 @@ Before every commit, check that no key has leaked into a project file:
 
 - [Data sources](docs/data_sources.md)
 - [Imputation](docs/imputation.md)
-- [Feature Store and hourly pipeline](docs/feature_store.md)
+- [Feature Store, hourly pipeline and backfill](docs/feature_store.md)
+- [Model choices](docs/model_choices.md)
 - [Issues and fixes](docs/ISSUES.md)
 
 ## License
