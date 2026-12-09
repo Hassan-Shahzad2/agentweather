@@ -180,6 +180,10 @@ class Store(ABC):
     @abstractmethod
     def read_targets(self, start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame: ...
 
+    def ensure_training_view(self, label_columns: list[str], extra_columns: list[str]):
+        """Create the training Feature View if the store supports it (no-op by default)."""
+        return None
+
     def stored_hours(self, start: pd.Timestamp, end: pd.Timestamp) -> set[int]:
         """Hours (ts) between start and end that already have a feature row."""
         f = self.read_features(start, end)

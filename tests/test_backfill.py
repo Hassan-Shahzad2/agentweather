@@ -59,3 +59,18 @@ def test_each_batch_is_downloaded_once(monkeypatch):
     monkeypatch.setattr(fp, "fetch_raw", counting_fetch)
     bf.run_backfill(MemoryStore(), START, END, batch_months=2)     # 3 months -> 2 batches
     assert len(calls) == 2
+
+
+def test_backfill_creates_training_view_but_dry_run_does_not(monkeypatch):
+    monkeypatch.setattr(fp, "fetch_raw", fake_fetch)
+    calls = []
+
+    class Spy(MemoryStore):
+        def ensure_training_view(self, labels, extras):
+            calls.append((labels, extras))
+
+    bf.run_backfill(Spy(), START, END, batch_months=2, dry_run=True)
+    assert calls == []
+    bf.run_backfill(Spy(), START, END, batch_months=2)
+    labels, extras = calls[0]
+    assert "target_aqi_us" in labels and "target_time" in extras

@@ -29,7 +29,7 @@ from pipelines.feature_pipeline import Result, compute, utc_hour, window, write
 from src.features.engineering import WARMUP_HOURS
 from src.features.imputation import TARGETS
 from src.features.store import HopsworksStore, Store
-from src.features.targets import HORIZON_HOURS
+from src.features.targets import FLAG_COLUMNS, HORIZON_HOURS, TARGET_COLUMNS
 
 BACKFILL_START = "2022-08-05"   # first full day of Open-Meteo US AQI (docs/data_sources.md)
 RECENT_DAYS = 7                 # pieces this close to now also merge stored live snapshots
@@ -93,6 +93,10 @@ def run_backfill(store: Store, start=BACKFILL_START, end=None, keyed: bool = Tru
         if not dry_run:
             write(store, r)
         stats["written_hours"] += len(r.features)
+    if not dry_run:
+        # The Feature View the training pipeline (Phase 5) reads from: features joined to targets.
+        store.ensure_training_view(TARGET_COLUMNS, FLAG_COLUMNS + ["target_time"])
+        print("Training Feature View ready: weather_training")
     return stats
 
 
