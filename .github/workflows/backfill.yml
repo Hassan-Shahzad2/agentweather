@@ -1,0 +1,67 @@
+# Historical backfill (Phase 3): fills raw_observations, weather_features and weather_targets
+# from 2022-08-05 to now with the same code as the hourly job, then creates the training
+# Feature View. Started by hand: Actions -> backfill -> Run workflow.
+# Resumable: batches already stored are skipped, so after a failure just run it again.
+name: backfill
+
+on:
+  workflow_dispatch:
+    inputs:
+      start:
+        description: "First hour (UTC), e.g. 2022-08-05"
+        default: "2022-08-05"
+        required: true
+      end:
+        description: "Last hour (UTC); empty = latest completed hour"
+        required: false
+      batch_months:
+        description: "Months per Hopsworks write"
+        default: "6"
+        required: true
+      check_only:
+        description: "Only validate what is stored (write nothing)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:                # waits for any running hourly job: one Feature Store writer at a time
+  group: feature-store
+  cancel-in-progress: false
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Unit tests
+        run: python -m pytest -q
+
+      - name: Backfill
+        if: ${{ !inputs.check_only }}
+        env:
+          HOPSWORKS_API_KEY: ${{ secrets.HOPSWORKS_API_KEY }}
+          OPENWEATHER_API_KEY: ${{ secrets.OPENWEATHER_API_KEY }}
+          AQICN_TOKEN: ${{ secrets.AQICN_TOKEN }}
+          START: ${{ inputs.start }}
+          END: ${{ inputs.end }}
+          BATCH: ${{ inputs.batch_months }}
+        run: python -m pipelines.backfill --start "$START" ${END:+--end "$END"} --batch-months "$BATCH"
+
+      - name: Check the Feature Store
+        env:
+          HOPSWORKS_API_KEY: ${{ secrets.HOPSWORKS_API_KEY }}
+          START: ${{ inputs.start }}
+          END: ${{ inputs.end }}
+        run: python -m pipelines.backfill --check --start "$START" ${END:+--end "$END"}

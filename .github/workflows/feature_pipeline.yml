@@ -1,19 +1,22 @@
 # Hourly feature pipeline: fetch -> raw_observations -> features -> weather_features (Hopsworks).
-# Runs at minute 17 of every hour (UTC). GitHub can start scheduled runs late when busy;
-# that is fine because each run (re)processes the last 24 completed hours.
+# Scheduled at minutes 17 and 47 of every hour (UTC). GitHub often delays or drops scheduled
+# runs on free runners (we saw only ~2 runs a day), so two slots raise the chance of an hourly run.
+# Missed runs lose nothing re-fetchable: each run (re)processes the last 24 completed hours.
+# For exact hourly runs, an outside scheduler can press "Run workflow" (docs/feature_store.md).
 # Note: GitHub pauses schedules in public repos after 60 days without a commit.
 name: feature-pipeline
 
 on:
   schedule:
     - cron: "17 * * * *"
+    - cron: "47 * * * *"
   workflow_dispatch:        # "Run workflow" button for manual runs
 
 permissions:
   contents: read
 
-concurrency:                # never two runs at the same time
-  group: feature-pipeline
+concurrency:                # never two Feature Store writers at once (shared with backfill)
+  group: feature-store
   cancel-in-progress: false
 
 jobs:
@@ -21,9 +24,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
           cache: pip         # reuse downloaded packages between runs
