@@ -23,7 +23,7 @@ from functools import lru_cache
 import numpy as np
 import pandas as pd
 
-from src.features.dataset import SOURCE_ORDER, fetch_raw, prepare
+from src.features.dataset import SOURCE_ORDER, fetch_raw, prepare  # noqa: F401 (fetch_raw: tests patch it)
 from src.features.engineering import WARMUP_HOURS, add_asof_snapshot, add_features
 from src.features.imputation import TARGETS, imputation_report
 from src.features.store import (HopsworksStore, Store, city_name, from_raw_long, merge_raw,
@@ -92,16 +92,33 @@ def window(start=None, end=None, hours: int = DEFAULT_HOURS) -> tuple[pd.Timesta
     return start, end
 
 
+def _slice(frames: list[pd.DataFrame], a: pd.Timestamp, b: pd.Timestamp) -> list[pd.DataFrame]:
+    """Rows of already-downloaded raw tables observed between a and b (inclusive)."""
+    out = []
+    for f in frames:
+        obs = pd.to_datetime(f["observed_at"], utc=True).dt.floor("h")
+        part = f[(obs >= a) & (obs <= b)]
+        if not part.empty:
+            out.append(part)
+    return out
+
+
 def compute(store: Store, start: pd.Timestamp, end: pd.Timestamp, keyed: bool = True,
-            read_stored: bool = True) -> Result:
-    """Everything except writing: fetch, merge with stored raw, features, targets, checks."""
+            read_stored: bool = True, prefetched: list[pd.DataFrame] | None = None) -> Result:
+    """Everything except writing: fetch, merge with stored raw, features, targets, checks.
+
+    `prefetched`: raw tables already downloaded for a larger window (the backfill fetches a
+    whole batch once); only the rows inside this window are used.
+    """
     warm = start - pd.Timedelta(hours=WARMUP_HOURS)
     city = city_name()
 
     t0 = time.time()
-    fresh = to_raw_long(fetch_raw(warm, end, keyed=keyed), city)
-    print(f"  fetched {len(fresh):,} raw values from {fresh['source'].nunique()} sources "
-          f"in {time.time() - t0:.1f} s")
+    frames = _slice(prefetched, warm, end) if prefetched is not None else fetch_raw(warm, end, keyed=keyed)
+    fresh = to_raw_long(frames, city)
+    if prefetched is None:
+        print(f"  fetched {len(fresh):,} raw values from {fresh['source'].nunique()} sources "
+              f"in {time.time() - t0:.1f} s")
     stored = store.read_raw(warm, end) if read_stored else pd.DataFrame()
     if read_stored:
         print(f"  read {len(stored):,} stored raw values for the window")
