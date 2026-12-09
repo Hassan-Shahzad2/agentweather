@@ -236,6 +236,7 @@ class HopsworksStore(Store):
 
     def __init__(self, wait: bool = False, retries: int = 3, backoff: float = 15.0, sleep=None):
         self._fs = None
+        self._project = None
         self.wait = wait  # True: block until Hopsworks has finished writing (slower)
         self.retries, self.backoff = retries, backoff
         self._sleep = sleep or __import__("time").sleep
@@ -248,8 +249,28 @@ class HopsworksStore(Store):
             cfg = get_settings()["hopsworks"]
             project = hopsworks.login(host=cfg["host"], project=cfg["project"],
                                       api_key_value=get_secret("HOPSWORKS_API_KEY"))
+            self._project = project
             self._fs = project.get_feature_store()
         return self._fs
+
+    def _print_job_error(self, name: str) -> None:
+        """Print the error part of the failed Hopsworks write job, so it shows in the GitHub log.
+
+        Best effort: any problem here is ignored, the original error is raised anyway.
+        """
+        try:
+            job = self._project.get_job_api().get_job(
+                f"{name}_{GROUP_VERSIONS[name]}_offline_fg_materialization")
+            last = max(job.get_executions(), key=lambda e: e.id)
+            _, err = last.download_logs()
+            lines = open(err, encoding="utf-8", errors="replace").read().splitlines()
+            keep = [ln for ln in lines if any(w in ln for w in ("Exception", "Error", "Caused by"))]
+            print(f"--- Hopsworks job log ({name}, execution {last.id}): error lines ---")
+            print("\n".join(keep[:40]) or "(none)")
+            print("--- last 30 lines ---")
+            print("\n".join(lines[-30:]))
+        except Exception as e:  # noqa: BLE001
+            print(f"(could not read the Hopsworks job log: {type(e).__name__}: {e})")
 
     def _group(self, name, key, description, create: bool, precombine: str | None = None):
         version = GROUP_VERSIONS[name]
@@ -288,7 +309,10 @@ class HopsworksStore(Store):
             except Exception as e:  # noqa: BLE001 - the client raises several error types
                 # A failed Hopsworks job is not a network hiccup: retrying repeats the same
                 # failure. Only upload problems are retried.
-                if attempt == self.retries or "JobExecution" in type(e).__name__:
+                if "JobExecution" in type(e).__name__:
+                    self._print_job_error(name)
+                    raise
+                if attempt == self.retries:
                     raise
                 wait = self.backoff * (2 ** attempt)
                 print(f"[retry] writing {name} failed ({type(e).__name__}: {str(e)[:120]}); "
