@@ -15,3 +15,10 @@ pytest
 # Phase 4: EDA (statistics tests, figures)
 statsmodels
 matplotlib
+# Phase 5: training, explanations, Model Registry artifacts
+scikit-learn
+shap
+joblib
+# PyTorch for the LSTM: the CPU-only build (about 200 MB instead of several GB of GPU libraries)
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch

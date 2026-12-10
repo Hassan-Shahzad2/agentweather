@@ -1,0 +1,49 @@
+# Daily training (Phase 5): Feature Store -> train every model family -> score on the newest
+# 180 days -> Model Registry. A new model replaces production only if it beats the naive
+# baseline AND the current production model (re-scored on the same days) by at least 1 %.
+# Every decision is saved in the `model_promotions` feature group. The fixed-split report for
+# the write-up is a separate run: tick "report" (figures, tables and SHAP are uploaded).
+name: train
+
+on:
+  schedule:
+    - cron: "43 1 * * *"     # 01:43 UTC = 06:43 Lahore, after the night's feature runs
+  workflow_dispatch:
+    inputs:
+      report:
+        description: "Fixed-split report (tables, figures, SHAP) instead of the daily registry run"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: training
+  cancel-in-progress: false
+
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Unit tests
+        run: python -m pytest -q
+      - name: Train
+        env:
+          HOPSWORKS_API_KEY: ${{ secrets.HOPSWORKS_API_KEY }}
+        run: python -m pipelines.train --source hopsworks ${{ inputs.report && '--report' || '' }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: training-report
+          path: reports/models
+          if-no-files-found: ignore
+          retention-days: 14
