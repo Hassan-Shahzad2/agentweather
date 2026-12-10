@@ -36,3 +36,10 @@ llm:
   fallback:
     provider: groq
     model: openai/gpt-oss-20b   # llama-3.1-8b-instant was retired by Groq (Nov 2026)
+# Time-ordered data split (UTC, inclusive). Fixed BEFORE the EDA, so EDA and model choices only
+# look at training hours. Validation and test both contain a winter smog season (Nov - Jan).
+split:
+  train_start: "2022-08-05 00:00"
+  train_end: "2025-08-31 23:00"        # 3 years: three monsoons, three smog winters
+  validation_end: "2026-02-28 23:00"   # Sep 2025 - Feb 2026 (6 months)
+  # test: Mar 2026 -> newest stored hour (grows every hour)
