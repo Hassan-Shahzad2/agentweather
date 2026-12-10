@@ -41,7 +41,7 @@ jobs:
       - name: Train
         env:
           HOPSWORKS_API_KEY: ${{ secrets.HOPSWORKS_API_KEY }}
-        run: python -m pipelines.train --source hopsworks ${{ inputs.report && '--report' || '' }}
+        run: python -m pipelines.train --source hopsworks ${{ inputs.report && '--report' || '' }} ${{ github.event_name == 'push' && '--families naive,ridge' || '' }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
