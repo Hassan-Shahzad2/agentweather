@@ -81,7 +81,9 @@ class LocalRegistry(Registry):
         return version
 
     def load(self, metric, version):
-        return Artifact.load(self.root / metric / str(version))
+        art = Artifact.load(self.root / metric / str(version))
+        art.meta["version"] = int(version)   # assigned after saving, so not inside meta.json
+        return art
 
     def decisions(self):
         p = self.root / "promotions.json"
@@ -123,6 +125,7 @@ class HopsworksRegistry(Registry):
         path = Path(model.download())
         found = next(path.rglob("meta.json"))
         art = Artifact.load(found.parent)
+        art.meta["version"] = int(version)   # assigned after saving, so not inside meta.json
         shutil.rmtree(path, ignore_errors=True)
         return art
 

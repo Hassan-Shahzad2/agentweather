@@ -19,3 +19,10 @@ def test_local_registry_versions_and_production(tmp_path):
     reg.log_decisions([{"metric": "temp_c", "version": 2, "decision": "kept", "decided_ts": 2}])
     assert reg.production_version("temp_c") == 1
     assert reg.production("temp_c").models["temp_c"] == {"w": 1}
+
+
+def test_loaded_model_knows_its_version(tmp_path):
+    reg = LocalRegistry(tmp_path)
+    reg.register(Artifact("uv_index", "gbm", {"uv_index": 1}, {"metric": "uv_index", "family": "gbm"}))
+    reg.log_decisions([{"metric": "uv_index", "version": 1, "decision": "replaced", "decided_ts": 1}])
+    assert reg.production("uv_index").meta["version"] == 1
