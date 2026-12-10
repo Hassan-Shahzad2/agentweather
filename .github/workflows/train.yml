@@ -6,8 +6,6 @@
 name: train
 
 on:
-  push:                     # TEMPORARY: test on the branch, removed before merge
-    branches: [phase-5-training]
   schedule:
     - cron: "43 1 * * *"     # 01:43 UTC = 06:43 Lahore, after the night's feature runs
   workflow_dispatch:
@@ -41,7 +39,7 @@ jobs:
       - name: Train
         env:
           HOPSWORKS_API_KEY: ${{ secrets.HOPSWORKS_API_KEY }}
-        run: python -m pipelines.train --source hopsworks ${{ inputs.report && '--report' || '' }} ${{ github.event_name == 'push' && '--families naive,ridge' || '' }}
+        run: python -m pipelines.train --source hopsworks ${{ inputs.report && '--report' || '' }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
