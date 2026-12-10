@@ -12,3 +12,6 @@ hopsworks[python]
 pyarrow
 numpy
 pytest
+# Phase 4: EDA (statistics tests, figures)
+statsmodels
+matplotlib
