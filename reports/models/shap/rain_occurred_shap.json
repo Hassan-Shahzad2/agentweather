@@ -1,0 +1,41 @@
+{
+  "family": "gbm",
+  "horizon_h": 24,
+  "samples": 600,
+  "top_features": {
+    "target_hour_cos": 0.4851816810827328,
+    "cloud_cover_pct_mean24h": 0.4394577240843804,
+    "precip_mm_std24h": 0.24484499207393942,
+    "cloud_cover_pct": 0.23571935831517882,
+    "horizon_h": 0.19357762505134132,
+    "pressure_hpa_chg24h": 0.16644499731498325,
+    "target_hour_sin": 0.15041690995285434,
+    "cloud_cover_pct_mean3h": 0.13678266934444627,
+    "doy_cos": 0.13500693468788869,
+    "dew_point_c_mean24h": 0.12723798368593428,
+    "doy_sin": 0.12383746567505616,
+    "wind_dir_deg": 0.11742735366880216,
+    "cloud_cover_pct_mean6h": 0.11100571740045893,
+    "pm2_5_mean24h": 0.09530931818583058,
+    "dew_point_c_std24h": 0.09393485418644636
+  },
+  "local": {
+    "issue_time": "2026-02-28 23:00:00+00:00",
+    "base_value": -4.5546605067585695,
+    "prediction": -6.112111003481058,
+    "contributions": {
+      "dew_point_c_std24h": -0.32030603779178535,
+      "cloud_cover_pct": -0.3187470781077547,
+      "horizon_h": 0.2598709163501962,
+      "cloud_cover_pct_mean3h": -0.21257478596068813,
+      "target_hour_cos": -0.2091875445484441,
+      "precip_mm_std24h": -0.20550339415867183,
+      "cloud_cover_pct_mean6h": -0.18988081874140011,
+      "cloud_cover_pct_mean24h": -0.1821775167321564,
+      "dew_point_c_chg24h": -0.13251780469481683,
+      "wind_dir_deg": -0.12882115148552967,
+      "aqi_us_std24h": 0.11232880204718433,
+      "target_hour_sin": 0.10946469921746804
+    }
+  }
+}

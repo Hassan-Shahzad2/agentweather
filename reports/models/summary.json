@@ -1,0 +1,147 @@
+{
+  "split": {
+    "train": [
+      "2022-08-05 00:00:00+00:00",
+      "2025-08-30 23:00:00+00:00"
+    ],
+    "validation": [
+      "2025-09-01 00:00:00+00:00",
+      "2026-02-28 23:00:00+00:00"
+    ],
+    "test": [
+      "2026-03-01 00:00:00+00:00",
+      "2026-12-09 23:00:00+00:00"
+    ]
+  },
+  "best": [
+    {
+      "metric": "aqi_us",
+      "best_family": "ridge",
+      "score": "rmse",
+      "best": 20.11321703765329,
+      "naive": 25.527785209053253,
+      "skill_vs_naive_pct": 21.21048938268144,
+      "beats_naive": true
+    },
+    {
+      "metric": "temp_c",
+      "best_family": "ridge",
+      "score": "rmse",
+      "best": 1.3107724162428138,
+      "naive": 1.3263175804177634,
+      "skill_vs_naive_pct": 1.1720544464209781,
+      "beats_naive": true
+    },
+    {
+      "metric": "precip_mm",
+      "best_family": "lstm",
+      "score": "rmse",
+      "best": 0.270480918254838,
+      "naive": 0.5688163374787057,
+      "skill_vs_naive_pct": 52.44846175590663,
+      "beats_naive": true
+    },
+    {
+      "metric": "rain_occurred",
+      "best_family": "gbm",
+      "score": "brier",
+      "best": 0.0244477238679017,
+      "naive": 0.0501841620626151,
+      "skill_vs_naive_pct": 51.28398509992431,
+      "beats_naive": true
+    },
+    {
+      "metric": "humidity_pct",
+      "best_family": "ridge",
+      "score": "rmse",
+      "best": 7.385509630708065,
+      "naive": 7.941110368570602,
+      "skill_vs_naive_pct": 6.996511974717013,
+      "beats_naive": true
+    },
+    {
+      "metric": "uv_index",
+      "best_family": "gbm",
+      "score": "rmse",
+      "best": 0.3419146050994344,
+      "naive": 0.41148551236667025,
+      "skill_vs_naive_pct": 16.90725558406586,
+      "beats_naive": true
+    },
+    {
+      "metric": "wind_speed_ms",
+      "best_family": "ridge",
+      "score": "rmse",
+      "best": 0.7196330183623387,
+      "naive": 0.8456357329356887,
+      "skill_vs_naive_pct": 14.900353623412055,
+      "beats_naive": true
+    },
+    {
+      "metric": "wind_dir",
+      "best_family": "ridge",
+      "score": "circular_mae_deg",
+      "best": 48.63597102287737,
+      "naive": 55.92377049180328,
+      "skill_vs_naive_pct": 13.031666865155456,
+      "beats_naive": true
+    }
+  ],
+  "label_mismatches": {
+    "temp_c": {
+      "hours": 6,
+      "first": "2026-12-08 18:00:00+00:00",
+      "last": "2026-12-08 23:00:00+00:00"
+    },
+    "precip_mm": {
+      "hours": 3,
+      "first": "2026-12-08 19:00:00+00:00",
+      "last": "2026-12-08 23:00:00+00:00"
+    },
+    "humidity_pct": {
+      "hours": 6,
+      "first": "2026-12-08 18:00:00+00:00",
+      "last": "2026-12-08 23:00:00+00:00"
+    },
+    "wind_speed_ms": {
+      "hours": 6,
+      "first": "2026-12-08 18:00:00+00:00",
+      "last": "2026-12-08 23:00:00+00:00"
+    },
+    "wind_dir_sin": {
+      "hours": 6,
+      "first": "2026-12-08 18:00:00+00:00",
+      "last": "2026-12-08 23:00:00+00:00"
+    },
+    "wind_dir_cos": {
+      "hours": 6,
+      "first": "2026-12-08 18:00:00+00:00",
+      "last": "2026-12-08 23:00:00+00:00"
+    },
+    "rain_occurred": {
+      "hours": 3,
+      "first": "2026-12-08 19:00:00+00:00",
+      "last": "2026-12-08 23:00:00+00:00"
+    }
+  },
+  "dropped_features": [
+    "aqicn_age_h",
+    "aqicn_aqi",
+    "aqicn_aqi_latest",
+    "aqicn_humidity_pct",
+    "aqicn_latest_age_h",
+    "aqicn_pm10_sub",
+    "aqicn_pm10_sub_latest",
+    "aqicn_pm25_sub",
+    "aqicn_pm25_sub_latest",
+    "aqicn_station_idx",
+    "aqicn_temp_c",
+    "owm_cloud_pct",
+    "owm_humidity_pct",
+    "owm_pressure_hpa",
+    "owm_rain_mm",
+    "owm_temp_c",
+    "owm_wind_dir_deg",
+    "owm_wind_speed_ms"
+  ]
+}

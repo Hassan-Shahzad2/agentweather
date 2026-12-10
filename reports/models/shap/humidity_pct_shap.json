@@ -1,0 +1,41 @@
+{
+  "family": "ridge",
+  "horizon_h": 24,
+  "samples": 600,
+  "top_features": {
+    "temp_c_mean24h": 3.059368482520942,
+    "hour_sin": 2.999618704178258,
+    "hour_cos": 2.385272094951845,
+    "humidity_pct_lag24h": 2.0732007722079904,
+    "dew_point_c_mean24h": 2.015786927627991,
+    "uv_index_mean24h": 1.878263927764273,
+    "humidity_pct": 1.7969510782441858,
+    "humidity_pct_chg3h": 1.7708558944752428,
+    "humidity_pct_lag1h": 1.6883581570178288,
+    "dew_point_c_mean6h": 1.4682545099802669,
+    "uv_index_std24h": 1.4018281471908172,
+    "humidity_pct_mean3h": 1.3143720092852111,
+    "month_cos": 1.2377361518090244,
+    "month_sin": 1.2131495377627697,
+    "pressure_hpa_mean24h": 1.0074756012935715
+  },
+  "local": {
+    "issue_time": "2026-02-28 23:00:00+00:00",
+    "base_value": 66.97149695924426,
+    "prediction": 63.28531213915227,
+    "contributions": {
+      "hour_sin": 4.19200856538325,
+      "hour_cos": 2.0706171921176932,
+      "humidity_pct_lag24h": 2.049429421984625,
+      "humidity_pct_std24h": -1.9639850842004252,
+      "month_sin": -1.833033600850674,
+      "dew_point_c_std24h": -1.1931980042096904,
+      "dew_point_c_mean24h": -1.1731408617667718,
+      "humidity_pct_chg3h": 1.0965117012141723,
+      "humidity_pct_chg24h": 1.084086448828438,
+      "dew_point_c_chg24h": -1.0102946709432765,
+      "doy_sin": -1.0101410337408236,
+      "month_cos": 0.9251586890275186
+    }
+  }
+}
