@@ -43,3 +43,12 @@ split:
   train_end: "2025-08-31 23:00"        # 3 years: three monsoons, three smog winters
   validation_end: "2026-02-28 23:00"   # Sep 2025 - Feb 2026 (6 months)
   # test: Mar 2026 -> newest stored hour (grows every hour)
+
+# Hours whose target values are known to be wrong at the source (found in the EDA,
+# docs/eda_summary.md). Phase 5 leaves them out of training and evaluation for that metric.
+data_quality:
+  exclude:
+    - metric: aqi_us
+      start: "2022-12-13 12:00"
+      end: "2022-12-16 23:00"
+      reason: "CAMS PM2.5 near 0 µg/m³ for 60 hours (impossible in a Lahore December); the 24 h AQI stays wrong 24 h longer"
