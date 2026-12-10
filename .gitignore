@@ -224,3 +224,4 @@ __marimo__/
 
 # Local data copies (EDA cache etc.)
 data/
+models/

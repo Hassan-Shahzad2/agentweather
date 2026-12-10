@@ -86,10 +86,10 @@ def promote(ds, run, table, best, registry, log=print) -> list[dict]:
                 "feature_stats": stats,
                 "trained_at": pd.Timestamp.now(tz="UTC").isoformat()})
             row["version"] = registry.register(art)
-        registry.log_decision(row)
         decisions.append(row)
         log(f"  {metric:<14} {family:<8} {b['score']} {b['best']:.4g} (naive {b['naive']:.4g}, "
-            f"production {current_score if current_score is not None else '-'}) -> {verdict}: {why}")
+            f"production {format(current_score, '.4g') if current_score is not None else '-'}) -> {verdict}: {why}")
+    registry.log_decisions(decisions)
     return decisions
 
 

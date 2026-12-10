@@ -15,7 +15,7 @@ def test_local_registry_versions_and_production(tmp_path):
     v1 = reg.register(a)
     v2 = reg.register(Artifact("temp_c", "gbm", {"temp_c": {"w": 2}}, {"metric": "temp_c", "family": "gbm"}))
     assert (v1, v2) == (1, 2) and reg.production("temp_c") is None
-    reg.log_decision({"metric": "temp_c", "version": 1, "decision": "replaced", "decided_ts": 1})
-    reg.log_decision({"metric": "temp_c", "version": 2, "decision": "kept", "decided_ts": 2})
+    reg.log_decisions([{"metric": "temp_c", "version": 1, "decision": "replaced", "decided_ts": 1}])
+    reg.log_decisions([{"metric": "temp_c", "version": 2, "decision": "kept", "decided_ts": 2}])
     assert reg.production_version("temp_c") == 1
     assert reg.production("temp_c").models["temp_c"] == {"w": 1}

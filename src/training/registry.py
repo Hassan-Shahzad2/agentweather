@@ -53,7 +53,7 @@ class Registry(ABC):
     def decisions(self) -> pd.DataFrame: ...
 
     @abstractmethod
-    def log_decision(self, row: dict) -> None: ...
+    def log_decisions(self, rows: list[dict]) -> None: ...   # one write for the whole run
 
     def production_version(self, metric: str) -> int | None:
         d = self.decisions()
@@ -87,8 +87,8 @@ class LocalRegistry(Registry):
         p = self.root / "promotions.json"
         return pd.DataFrame(json.loads(p.read_text())) if p.exists() else pd.DataFrame()
 
-    def log_decision(self, row):
-        rows = self.decisions().to_dict("records") + [row]
+    def log_decisions(self, rows):
+        rows = self.decisions().to_dict("records") + list(rows)
         self.root.mkdir(parents=True, exist_ok=True)
         (self.root / "promotions.json").write_text(json.dumps(rows, indent=2, default=str))
 
@@ -127,16 +127,21 @@ class HopsworksRegistry(Registry):
         return art
 
     def decisions(self):
-        fg = self.fs.get_feature_group(PROMOTIONS_FG, version=PROMOTIONS_VERSION)
+        try:
+            fg = self.fs.get_feature_group(PROMOTIONS_FG, version=PROMOTIONS_VERSION)
+        except Exception:  # noqa: BLE001 - not created yet (first run)
+            return pd.DataFrame()
         return fg.read() if fg is not None else pd.DataFrame()
 
-    def log_decision(self, row):
+    def log_decisions(self, rows):
+        if not rows:
+            return
         fg = self.fs.get_or_create_feature_group(
             name=PROMOTIONS_FG, version=PROMOTIONS_VERSION, primary_key=["metric", "decided_ts"],
             description="Every Model Registry promotion decision: candidate vs production on the "
                         "same validation window (kept or replaced).",
-            online_enabled=False, time_travel_format="HUDI")
-        fg.insert(pd.DataFrame([row]), write_options={"wait_for_job": True})
+            online_enabled=False, time_travel_format="HUDI", hudi_precombine_key="decided_ts")
+        fg.insert(pd.DataFrame(rows), write_options={"wait_for_job": True})
 
 
 def decide(metric: str, candidate_score: float, naive_score: float, current_score: float | None,
