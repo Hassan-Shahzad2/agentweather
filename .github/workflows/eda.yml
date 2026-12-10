@@ -3,6 +3,9 @@
 name: eda
 
 on:
+  push:                     # on the EDA branch: export the dataset only (the button needs main)
+    branches: [phase-4-eda]
+    paths: [".github/workflows/eda.yml", "src/eda/load.py"]
   workflow_dispatch:
     inputs:
       export_only:
@@ -28,7 +31,7 @@ jobs:
       - name: EDA
         env:
           HOPSWORKS_API_KEY: ${{ secrets.HOPSWORKS_API_KEY }}
-        run: python -m pipelines.eda --source hopsworks ${{ inputs.export_only && '--export-only' || '' }}
+        run: python -m pipelines.eda --source hopsworks ${{ (github.event_name == 'push' || inputs.export_only) && '--export-only' || '' }}
       - uses: actions/upload-artifact@v4
         with:
           name: eda
