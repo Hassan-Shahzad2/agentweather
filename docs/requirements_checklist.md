@@ -1,0 +1,112 @@
+# Requirements checklist
+
+Every requirement of the project brief (*AgentWeather: Agentic Multi-Metric Weather & AQI
+Forecasting System*), where it is met, and its status. Updated at the end of each phase.
+
+✅ done · 🟡 partly done · ⏳ planned (phase in brackets)
+
+## §2 Metrics to predict
+
+| Requirement | Where | Status |
+|---|---|---|
+| AQI | `aqi_us` | ✅ |
+| Temperature (°C) | `temp_c` | ✅ |
+| Precipitation: mm **and** rain probability | `precip_mm` + `rain_occurred` (probability) | ✅ |
+| Humidity (%) | `humidity_pct` | ✅ |
+| UV index | `uv_index` | ✅ |
+| Wind: speed **and** direction | `wind_speed_ms`, direction via sine and cosine | ✅ |
+| Choose a city, fetch from available sources | Lahore; Open-Meteo, OpenWeather, AQICN (`docs/data_sources.md`) | ✅ |
+| Predict each metric 24 h ahead | every hour +1 ... +24, official score at +24 (`docs/model_choices.md` §1) | ✅ |
+| One model per metric, or one for all six | one per metric | ✅ |
+| Judge with RMSE, MAE and R² | all three for every metric, plus Brier/PR-AUC for rain and circular error for wind direction | ✅ |
+
+## §3 Data and feature pipeline (every hour)
+
+| Requirement | Where | Status |
+|---|---|---|
+| Runs every hour | `.github/workflows/feature_pipeline.yml` | 🟡 GitHub runs it only ~2×/day; an outside hourly trigger is being set up (`docs/feature_store.md`) |
+| 1. Fetch weather and pollutant data | `src/ingestion/` | ✅ |
+| 2. Fuse and time-align to one record per timestamp | `src/features/fusion.py`: sources kept as separate features | ✅ |
+| 3. Impute with a documented strategy | `src/features/imputation.py`, `docs/imputation.md`, past-only, every filled value flagged | ✅ |
+| 4. Time features and derived features (rate of change, rolling averages) | `src/features/engineering.py`: ~190 features | ✅ |
+| 5. Store features **and raw observations** in Hopsworks | `weather_features` v2, `raw_observations` v2 | ✅ |
+
+## §4 Backfill
+
+| Requirement | Where | Status |
+|---|---|---|
+| Same script for past dates | `pipelines/backfill.py` reuses the hourly code | ✅ |
+| Targets by shifting 24 h ahead | `weather_targets`, `src/features/targets.py` | ✅ |
+| Newest 24 h: forecasting only | no target row is stored for them | ✅ |
+| (Internship guidance) at least 4 years | 2022-08-05 → present: 38,106 hours, 0 missing, 0 duplicates | ✅ |
+
+## §5 Training pipeline (every day, and when the Drift Agent asks)
+
+| Requirement | Where | Status |
+|---|---|---|
+| Runs every day | `.github/workflows/train.yml` (01:43 UTC) | ✅ |
+| Runs when the Drift Agent asks | workflow dispatch from the Drift Agent | ⏳ (7, 8) |
+| 1. Features and targets from the Feature Store | `weather_features` + `weather_targets` read from Hopsworks on every run | ✅ |
+| 2. At least 3 families: statistical, classical ML, deep learning | SARIMAX; Ridge and gradient boosting; LSTM | ✅ |
+| Time-based split | train / 24 h gap / validation / test (`docs/model_choices.md` §4) | ✅ |
+| Compare with the naive baseline (value 24 h ago) | `naive` family in every table | ✅ |
+| Report scores for each metric | `reports/models/results_h24.csv`, `best_models.csv`, figures | ✅ |
+| 3. Store models in the Model Registry | `aw_<metric>` models in Hopsworks | ✅ |
+| Replace only if better on validation | production re-scored on the same window; ≥1 % better and beats naive; decisions logged in `model_promotions` | ✅ |
+
+## §6 Agentic reasoning layer
+
+| Requirement | Where | Status |
+|---|---|---|
+| Four agents as nodes of one LangGraph graph, one shared state | | ⏳ (6) |
+| State saved in the Forecast Ledger between runs | | ⏳ (6) |
+| Forecast Agent every hour after ingestion, then Alert and Drift | | ⏳ (6, 8) |
+| Weather Report Agent daily and after a new alert | | ⏳ (6, 8) |
+| Forecast Agent: latest features + best registry model → forecast → Feature Store | | ⏳ (6) |
+| Alert Agent: fixed rules for all six metrics; messages for public, sensitive groups, outdoor workers | | ⏳ (6) |
+| Weather Report Agent: one news-style report | | ⏳ (6) |
+| Drift Agent: data drift **and** model drift; alerts and starts retraining past a threshold | training statistics already saved with every model | ⏳ (7) |
+| Any LLM (e.g. Groq) with proper fallbacks | OpenAI → Groq → template (keys tested in Phase 0) | ⏳ (6) |
+| Forecast Ledger (time, metric, forecast) in the Feature Store | | ⏳ (6) |
+| Agent call log (prompt, response, latency, status); failed calls = failure log | | ⏳ (6) |
+| Drift log (time, metric, type, score, threshold, action) | | ⏳ (7) |
+
+## §7 Automated pipeline
+
+| Requirement | Where | Status |
+|---|---|---|
+| Feature script every hour (GitHub Actions) | `feature_pipeline.yml` | 🟡 see §3 |
+| Training every day, and on drift | `train.yml` daily ✅; on drift ⏳ | 🟡 (8) |
+
+## §8 Guidelines
+
+| Requirement | Where | Status |
+|---|---|---|
+| Thorough EDA on each metric before modelling | `notebooks/01_eda.ipynb`, `docs/eda_summary.md`, `reports/eda/` | ✅ |
+| Explain models with SHAP/LIME | `reports/models/shap/`: global and per-forecast SHAP for every target | ✅ |
+| Alerts for hazardous levels across all metrics | | ⏳ (6) |
+
+## §9 Final submissions
+
+| Requirement | Where | Status |
+|---|---|---|
+| End-to-end, automated system with a working agentic layer | | ⏳ (6-8) |
+| Dashboard on a free host, presented as a weather report | Streamlit Community Cloud | ⏳ (9) |
+| ... 24 h forecasts for all six metrics | | ⏳ (9) |
+| ... the news-style report | | ⏳ (9) |
+| ... "Agent Activity" panel with alerts | | ⏳ (9) |
+| ... EDA and SHAP explanations | figures ready in `reports/` | ⏳ (9) |
+| ... drift events and metrics, failed agent calls | | ⏳ (9) |
+| Report: sources | `docs/data_sources.md` | ✅ material ready |
+| Report: imputation | `docs/imputation.md` | ✅ material ready |
+| Report: model choices | `docs/model_choices.md` | ✅ material ready |
+| Report: issues and fixes | `docs/ISSUES.md` | ✅ kept up to date |
+| Report: agent performance (alert quality, drift detection, LLM failures) | | ⏳ (10) |
+
+## Beyond the brief
+
+- 4+ years of history, every hour checked; raw data kept in a never-overwrite store.
+- Data-quality detection: a real source error (Dec 2022 PM2.5) found and excluded.
+- All 24 horizons every run, with error-by-horizon charts.
+- Two baselines (naive and climatology) and rain/wind-specific scores.
+- Automatic tests on every pipeline run.

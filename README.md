@@ -7,11 +7,10 @@ AgentWeather forecasts six metrics for the next 24 hours on a fully managed, ser
 stack. A LangGraph agent layer produces the forecasts, writes hazard alerts and a news-style
 weather report, and watches for data and model drift. Every agent decision is logged.
 
-> **Status:** Phase 0 (setup and data source checks), Phase 1 (ingestion, fusion,
-> imputation) and Phase 2 (features, Feature Store, hourly pipeline) are complete. Phase 3
-> (4-year backfill, 24-hours-ahead targets, training Feature View) is complete. Phase 4 (EDA) is in
-> review. The system is
-> built phase by phase; this README is updated as each phase lands.
+> **Status:** Phases 0-4 are complete: setup, ingestion with fusion and imputation, the hourly
+> Feature Store pipeline, the 4-year backfill with 24-hours-ahead targets, and the EDA. Phase 5
+> (training six model families, SHAP, Model Registry, daily training) is in review. The brief
+> is tracked line by line in [`docs/requirements_checklist.md`](docs/requirements_checklist.md).
 
 ## Metrics
 
@@ -106,6 +105,14 @@ python -m pipelines.feature_pipeline --dry-run
 python -m pipelines.feature_pipeline --wait
 ```
 
+Train every model family and write the comparison report (tables, figures, SHAP) to
+`reports/models/`, or run the daily registry update:
+
+```powershell
+python -m pipelines.train --report
+python -m pipelines.train
+```
+
 Run the tests:
 
 ```powershell
@@ -124,7 +131,8 @@ Before every commit, check that no key has leaked into a project file:
 - [Imputation](docs/imputation.md)
 - [Feature Store, hourly pipeline and backfill](docs/feature_store.md)
 - [EDA summary](docs/eda_summary.md)
-- [Model choices](docs/model_choices.md)
+- [Model choices and results](docs/model_choices.md)
+- [Requirements checklist](docs/requirements_checklist.md)
 - [Issues and fixes](docs/ISSUES.md)
 
 ## License
