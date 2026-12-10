@@ -70,3 +70,20 @@ def test_lstm_learns_and_survives_pickling():
     assert err < 2.0, err
     again = pickle.loads(pickle.dumps(m)).predict(ds, "temp_c", val)
     assert np.allclose(p, again, atol=1e-5)
+
+
+def test_sarimax_falls_back_when_the_fit_fails(monkeypatch):
+    """A linear-algebra error in the full seasonal fit must not lose the family."""
+    from statsmodels.tsa.statespace.mlemodel import MLEModel
+
+    original, calls = MLEModel.fit, []
+
+    def flaky(self, *args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            raise np.linalg.LinAlgError("LU decomposition error.")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(MLEModel, "fit", flaky)
+    test_models_learn_a_daily_cycle("sarimax")
+    assert len(calls) == 2

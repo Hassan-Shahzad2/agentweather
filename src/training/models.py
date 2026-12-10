@@ -203,10 +203,21 @@ class Sarimax:
 
         y = self._series(ds, target).loc[:rows.max()].iloc[-self.fit_days * 24:]
         self.mean = float(y.mean())
-        mod = SARIMAX((y - self.mean).to_numpy(), order=self.order, seasonal_order=self.seasonal,
-                      trend="n", enforce_stationarity=True, enforce_invertibility=True)
-        self.params = mod.fit(disp=False, maxiter=200).params
-        return self
+        # Very regular series can make the default start values non-stationary, and the fit
+        # then fails with a linear-algebra error (seen on GitHub Actions). Fall back to a
+        # simpler seasonal part rather than losing the whole family; `self.seasonal` records
+        # which model was used, so predict() rebuilds the same one.
+        attempts = [self.seasonal, (1, 0, 0, self.seasonal[3]), (0, 0, 0, 0)]
+        for seasonal in attempts:
+            try:
+                mod = SARIMAX((y - self.mean).to_numpy(), order=self.order, seasonal_order=seasonal,
+                              trend="n", enforce_stationarity=True, enforce_invertibility=True)
+                self.params = mod.fit(disp=False, maxiter=200).params
+                self.seasonal = seasonal
+                return self
+            except (np.linalg.LinAlgError, ValueError) as e:
+                error = e
+        raise error
 
     def predict(self, ds, target, rows):
         from statsmodels.tsa.statespace.sarimax import SARIMAX
