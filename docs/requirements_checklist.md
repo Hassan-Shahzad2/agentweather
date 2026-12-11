@@ -45,7 +45,7 @@ Forecasting System*), where it is met, and its status. Updated at the end of eac
 | Requirement | Where | Status |
 |---|---|---|
 | Runs every day | `.github/workflows/train.yml` (01:43 UTC) | ✅ |
-| Runs when the Drift Agent asks | workflow dispatch from the Drift Agent | ⏳ (7, 8) |
+| Runs when the Drift Agent asks | Drift Agent → `workflow_dispatch` of `train.yml`, 24 h cooldown (`docs/drift.md`) | ✅ |
 | 1. Features and targets from the Feature Store | `weather_features` + `weather_targets` read from Hopsworks on every run | ✅ |
 | 2. At least 3 families: statistical, classical ML, deep learning | SARIMAX; Ridge and gradient boosting; LSTM | ✅ |
 | Time-based split | train / 24 h gap / validation / test (`docs/model_choices.md` §4) | ✅ |
@@ -58,25 +58,25 @@ Forecasting System*), where it is met, and its status. Updated at the end of eac
 
 | Requirement | Where | Status |
 |---|---|---|
-| Four agents as nodes of one LangGraph graph, one shared state | | ⏳ (6) |
-| State saved in the Forecast Ledger between runs | | ⏳ (6) |
-| Forecast Agent every hour after ingestion, then Alert and Drift | | ⏳ (6, 8) |
-| Weather Report Agent daily and after a new alert | | ⏳ (6, 8) |
-| Forecast Agent: latest features + best registry model → forecast → Feature Store | | ⏳ (6) |
-| Alert Agent: fixed rules for all six metrics; messages for public, sensitive groups, outdoor workers | | ⏳ (6) |
-| Weather Report Agent: one news-style report | | ⏳ (6) |
-| Drift Agent: data drift **and** model drift; alerts and starts retraining past a threshold | training statistics already saved with every model | ⏳ (7) |
-| Any LLM (e.g. Groq) with proper fallbacks | OpenAI → Groq → template (keys tested in Phase 0) | ⏳ (6) |
-| Forecast Ledger (time, metric, forecast) in the Feature Store | | ⏳ (6) |
-| Agent call log (prompt, response, latency, status); failed calls = failure log | | ⏳ (6) |
-| Drift log (time, metric, type, score, threshold, action) | | ⏳ (7) |
+| Four agents as nodes of one LangGraph graph, one shared state | `src/agents/graph.py` (`docs/agents.md`) | ✅ |
+| State saved in the Forecast Ledger between runs | `agent_state` feature group, loaded at the start of each run | ✅ |
+| Forecast Agent every hour after ingestion, then Alert and Drift | `agents` job after `features` in `feature_pipeline.yml` | ✅ |
+| Weather Report Agent daily and after a new alert | conditional edge: new alert, or last report older than 20 h | ✅ |
+| Forecast Agent: latest features + best registry model → forecast → Feature Store | `src/agents/forecast.py`: all 24 hours ahead, `forecasts` group | ✅ |
+| Alert Agent: fixed rules for all six metrics; messages for public, sensitive groups, outdoor workers | `config/alert_rules.yaml` (cited thresholds), `src/agents/alerts.py` | ✅ |
+| Weather Report Agent: one news-style report | `src/agents/report.py`, `reports` group | ✅ |
+| Drift Agent: data drift **and** model drift; alerts and starts retraining past a threshold | seasonal data drift and +24 h error ratio; GitHub issue + training run (`docs/drift.md`) | ✅ |
+| Any LLM (e.g. Groq) with proper fallbacks | OpenAI → Groq → template; timeout, retries, JSON validation (`src/agents/llm.py`) | ✅ |
+| Forecast Ledger (time, metric, forecast) in the Feature Store | `forecasts` + `agent_state` feature groups | ✅ |
+| Agent call log (prompt, response, latency, status); failed calls = failure log | `agent_call_log`; failures = status error/timeout/invalid/fallback | ✅ |
+| Drift log (time, metric, type, score, threshold, action) | `drift_log`: every check, not only alarms | ✅ |
 
 ## §7 Automated pipeline
 
 | Requirement | Where | Status |
 |---|---|---|
 | Feature script every hour (GitHub Actions) | `feature_pipeline.yml` | 🟡 see §3 |
-| Training every day, and on drift | `train.yml` daily ✅; on drift ⏳ | 🟡 (8) |
+| Training every day, and on drift | `train.yml`: daily schedule + dispatch from the Drift Agent | ✅ |
 
 ## §8 Guidelines
 
@@ -84,13 +84,13 @@ Forecasting System*), where it is met, and its status. Updated at the end of eac
 |---|---|---|
 | Thorough EDA on each metric before modelling | `notebooks/01_eda.ipynb`, `docs/eda_summary.md`, `reports/eda/` | ✅ |
 | Explain models with SHAP/LIME | `reports/models/shap/`: global and per-forecast SHAP for every target | ✅ |
-| Alerts for hazardous levels across all metrics | | ⏳ (6) |
+| Alerts for hazardous levels across all metrics | 18 rules over AQI, UV, temperature, heat index, humidity, rain, wind | ✅ |
 
 ## §9 Final submissions
 
 | Requirement | Where | Status |
 |---|---|---|
-| End-to-end, automated system with a working agentic layer | | ⏳ (6-8) |
+| End-to-end, automated system with a working agentic layer | hourly features + agents, daily training, drift retraining (GitHub Actions) | ✅ |
 | Dashboard on a free host, presented as a weather report | Streamlit Community Cloud | ⏳ (9) |
 | ... 24 h forecasts for all six metrics | | ⏳ (9) |
 | ... the news-style report | | ⏳ (9) |
@@ -109,4 +109,6 @@ Forecasting System*), where it is met, and its status. Updated at the end of eac
 - Data-quality detection: a real source error (Dec 2022 PM2.5) found and excluded.
 - All 24 horizons every run, with error-by-horizon charts.
 - Two baselines (naive and climatology) and rain/wind-specific scores.
-- Automatic tests on every pipeline run.
+- Automatic tests on every pipeline run, plus lint and tests on every push (`ci.yml`).
+- Drift thresholds calibrated on a year of unseen data (false alarms about one week a year).
+- The LLM can never change a number in an alert: numbers are written by code, advice with digits is rejected.

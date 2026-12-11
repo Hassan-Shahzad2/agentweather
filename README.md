@@ -7,21 +7,14 @@ AgentWeather forecasts six metrics for the next 24 hours on a fully managed, ser
 stack. A LangGraph agent layer produces the forecasts, writes hazard alerts and a news-style
 weather report, and watches for data and model drift. Every agent decision is logged.
 
-> **Status:** Phases 0-4 are complete: setup, ingestion with fusion and imputation, the hourly
-> Feature Store pipeline, the 4-year backfill with 24-hours-ahead targets, and the EDA. Phase 5
-> (training six model families, SHAP, Model Registry, daily training) is in review. The brief
-> is tracked line by line in [`docs/requirements_checklist.md`](docs/requirements_checklist.md).
+[![ci](https://github.com/Hassan-Shahzad2/agentweather/actions/workflows/ci.yml/badge.svg)](https://github.com/Hassan-Shahzad2/agentweather/actions/workflows/ci.yml)
+[![feature-pipeline](https://github.com/Hassan-Shahzad2/agentweather/actions/workflows/feature_pipeline.yml/badge.svg)](https://github.com/Hassan-Shahzad2/agentweather/actions/workflows/feature_pipeline.yml)
+[![train](https://github.com/Hassan-Shahzad2/agentweather/actions/workflows/train.yml/badge.svg)](https://github.com/Hassan-Shahzad2/agentweather/actions/workflows/train.yml)
 
-## Metrics
-
-| Metric | Unit |
-|---|---|
-| Air Quality Index | US AQI (0-500) |
-| Temperature | °C |
-| Precipitation | mm, and rain probability (%) |
-| Humidity | % |
-| UV index | index |
-| Wind | speed (m/s) and direction (°) |
+> **Status:** Phases 0-5 are complete: setup, ingestion, the hourly Feature Store pipeline, the
+> 4-year backfill, the EDA, and training (six model families, SHAP, Model Registry, daily
+> training). Phases 6-8 (the four agents, drift detection, full automation) are in review. The
+> brief is tracked line by line in [`docs/requirements_checklist.md`](docs/requirements_checklist.md).
 
 ## Architecture
 
@@ -35,6 +28,15 @@ weather report, and watches for data and model drift. Every agent decision is lo
    sharing state through the Forecast Ledger.
 4. **Dashboard** (Streamlit): a public weather-report website with forecasts, the report, agent
    activity, model insights and monitoring.
+
+## Schedule (GitHub Actions, UTC)
+
+| Workflow | When | What it runs |
+|---|---|---|
+| `feature_pipeline.yml` | every hour (minutes 17 and 47) + button | ingestion and features, then the agent graph: Forecast → Alert → Drift → Weather Report (daily, or after a new alert) |
+| `train.yml` | daily 01:43 + Drift Agent + button | all model families, Model Registry update (replace only if better) |
+| `ci.yml` | every push and pull request | lint (ruff) and unit tests |
+| `backfill.yml`, `eda.yml` | button | history backfill, EDA report |
 
 ## Data sources
 
@@ -132,6 +134,8 @@ Before every commit, check that no key has leaked into a project file:
 - [Feature Store, hourly pipeline and backfill](docs/feature_store.md)
 - [EDA summary](docs/eda_summary.md)
 - [Model choices and results](docs/model_choices.md)
+- [Agents](docs/agents.md)
+- [Drift detection](docs/drift.md)
 - [Requirements checklist](docs/requirements_checklist.md)
 - [Issues and fixes](docs/ISSUES.md)
 
