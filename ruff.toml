@@ -1,0 +1,6 @@
+# Linter settings (ruff): real errors only (syntax errors, undefined names, unused imports).
+line-length = 120
+extend-exclude = ["notebooks"]
+
+[lint]
+select = ["E9", "F"]
