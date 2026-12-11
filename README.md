@@ -148,6 +148,7 @@ Before every commit, check that no key has leaked into a project file:
 - [Drift detection](docs/drift.md)
 - [Dashboard](docs/dashboard.md)
 - [Requirements checklist](docs/requirements_checklist.md)
+- **[Final report (draft)](docs/REPORT.md)**
 - [Issues and fixes](docs/ISSUES.md)
 
 ## License

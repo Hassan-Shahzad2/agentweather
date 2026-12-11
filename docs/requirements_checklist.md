@@ -101,7 +101,7 @@ Forecasting System*), where it is met, and its status. Updated at the end of eac
 | Report: imputation | `docs/imputation.md` | ✅ material ready |
 | Report: model choices | `docs/model_choices.md` | ✅ material ready |
 | Report: issues and fixes | `docs/ISSUES.md` | ✅ kept up to date |
-| Report: agent performance (alert quality, drift detection, LLM failures) | | ⏳ (10) |
+| Report: agent performance (alert quality, drift detection, LLM failures) | `docs/REPORT.md` §6; measured by `pipelines/agent_report.py` (agent-report button) | 🟡 method ready, numbers after a few weeks of runs |
 
 ## Beyond the brief
 
