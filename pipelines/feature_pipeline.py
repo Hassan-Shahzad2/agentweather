@@ -20,7 +20,6 @@ import time
 from dataclasses import dataclass
 from functools import lru_cache
 
-import numpy as np
 import pandas as pd
 
 from src.features.dataset import SOURCE_ORDER, fetch_raw, prepare  # noqa: F401 (fetch_raw: tests patch it)
@@ -30,7 +29,7 @@ from src.features.store import (HopsworksStore, Store, city_name, from_raw_long,
                                 new_raw_rows, to_feature_rows, to_raw_long)
 from src.features.targets import COLUMNS as TARGET_ROW_COLUMNS
 from src.features.targets import HORIZON_HOURS, check_targets, make_targets
-from src.ingestion import aqicn, open_meteo, openweather
+from src.ingestion import open_meteo
 
 DEFAULT_HOURS = 24
 ASOF_COLUMNS = ["aqicn_aqi", "aqicn_pm25_sub", "aqicn_pm10_sub"]

@@ -168,7 +168,7 @@ def pm_glitches(df: pd.DataFrame, floor: float = 3.0, min_hours: int = 6) -> lis
     3 µg/m³ for hours, so such runs are source errors (CAMS), not clean air. US AQI uses a 24 h
     mean, so it stays wrong until 24 h after the run ends."""
     low = df["pm2_5"] < floor
-    runs, start = [], None
+    runs, start, prev = [], None, None
     for t, v in low.items():
         if v and start is None:
             start = t
