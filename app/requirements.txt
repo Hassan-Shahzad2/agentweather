@@ -1,0 +1,7 @@
+# Dashboard only (Streamlit Community Cloud installs this file, not the big root one:
+# the dashboard only reads the Feature Store, so it needs no PyTorch, scikit-learn or LangGraph).
+streamlit==1.68.0
+hopsworks[python]==5.2.3
+pyyaml
+python-dotenv
+requests
