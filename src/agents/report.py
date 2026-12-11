@@ -68,16 +68,45 @@ def prompt(f: dict[str, str], hits: list[dict], start: pd.Timestamp) -> str:
     return (f"Write the weather report for Lahore for the 24 hours from {day} (Lahore time).\n\n"
             f"Forecast facts (use only these numbers, do not invent others):\n{lines}\n\n"
             f"Active alerts:\n{alerts}\n\n"
-            "Answer with JSON only, with these keys: headline (max 12 words), summary (2-3 sentences), "
-            "air_quality, temperature, rain, humidity, uv, wind (one short paragraph each), "
-            "advice (2-3 practical sentences).")
+            "Answer with one flat JSON object (no nesting), every value a plain string, exactly these keys:\n"
+            '{"headline": "max 12 words", "summary": "2-3 sentences", "air_quality": "one short paragraph", '
+            '"temperature": "one short paragraph", "rain": "one short paragraph", "humidity": "one short paragraph", '
+            '"uv": "one short paragraph", "wind": "one short paragraph", "advice": "2-3 practical sentences"}')
 
 
 KEYS = ["headline", "summary", "air_quality", "temperature", "rain", "humidity", "uv", "wind", "advice"]
 
 
+ALIASES = {"air": "air_quality", "aqi": "air_quality", "air_quality_index": "air_quality", "temp": "temperature",
+           "precipitation": "rain", "uv_index": "uv", "wind_speed": "wind", "title": "headline",
+           "overview": "summary", "recommendations": "advice", "health_advice": "advice"}
+
+
+def _flatten(data: dict) -> dict:
+    """Accept the small shape changes models make: sections nested one level down (for example
+    {"sections": {"rain": ...}}), keys with spaces or capitals, common synonyms, and lists of
+    sentences instead of one string."""
+    flat: dict = {}
+
+    def put(key, value):
+        k = ALIASES.get(str(key).strip().lower().replace(" ", "_").replace("-", "_"),
+                        str(key).strip().lower().replace(" ", "_").replace("-", "_"))
+        if isinstance(value, list):
+            value = " ".join(str(v) for v in value if isinstance(v, (str, int, float)))
+        if isinstance(value, str) and value.strip() and k not in flat:
+            flat[k] = value.strip()
+
+    for key, value in data.items():
+        if isinstance(value, dict):
+            for k2, v2 in value.items():
+                put(k2, v2)
+        else:
+            put(key, value)
+    return flat
+
+
 def validate(text: str) -> dict:
-    data = llm.parse_json(text)
+    data = _flatten(llm.parse_json(text))
     missing = [k for k in KEYS if not isinstance(data.get(k), str) or not data[k].strip()]
     if missing:
         raise ValueError(f"missing sections: {missing}")
