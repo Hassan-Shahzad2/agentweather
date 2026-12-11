@@ -45,7 +45,7 @@ def test_reference_windows_cover_the_same_season_in_each_training_year():
 def forecasts_and_obs(error):
     idx = pd.date_range("2026-12-01", periods=24 * 8, freq="h", tz="UTC")
     obs = pd.DataFrame({"temp_c": 20.0, "wind_speed_ms": 3.0, "wind_dir_sin": 0.0, "wind_dir_cos": 1.0}, index=idx)
-    ts = (idx.astype("int64") // 10**9).astype("int64")
+    ts = ((idx - pd.Timestamp("1970-01-01", tz="UTC")) // pd.Timedelta(seconds=1)).astype("int64")
     fc = pd.DataFrame({"metric": "temp_c", "horizon_h": 24, "issue_ts": ts - 86400, "target_ts": ts,
                        "value": 20.0 + error})
     return fc, obs, int(ts[-1])
@@ -61,6 +61,15 @@ def test_model_drift_needs_enough_forecasts_and_flags_inflated_errors():
     assert bad["drifted"] and bad["score"] > Dr.MAE_RATIO_THRESHOLD
     few = Dr.model_drift(Dr.matured_errors(fc.head(10), obs), {"temp_c": 1.0}, now)[0]
     assert not few["drifted"] and "waiting" in few["detail"]["status"]
+
+
+def test_matured_errors_work_with_any_time_unit():
+    """pandas 3 reads Unix seconds as datetime64[s]; pandas 2 as [ns]. Both must match the forecasts."""
+    fc, obs, _ = forecasts_and_obs(error=1.0)
+    for unit in ("s", "us", "ns"):
+        o = obs.copy()
+        o.index = o.index.as_unit(unit)
+        assert len(Dr.matured_errors(fc, o)) == len(Dr.matured_errors(fc, obs)) > 0
 
 
 class FakeSession:

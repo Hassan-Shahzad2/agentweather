@@ -124,7 +124,8 @@ def matured_errors(forecasts: pd.DataFrame, observed: pd.DataFrame, horizon: int
     obs = observed.copy()
     obs["wind_dir"] = np.degrees(np.arctan2(obs["wind_dir_sin"], obs["wind_dir_cos"])) % 360 \
         if {"wind_dir_sin", "wind_dir_cos"} <= set(obs) else np.nan
-    obs["target_ts"] = (obs.index.astype("int64") // 10**9).astype("int64")
+    # seconds since 1970, whatever the time unit of the index (pandas 3 uses seconds, pandas 2 nanoseconds)
+    obs["target_ts"] = ((obs.index - pd.Timestamp("1970-01-01", tz="UTC")) // pd.Timedelta(seconds=1)).astype("int64")
     rows = []
     for metric, g in f.groupby("metric"):
         if metric not in obs:
