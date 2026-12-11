@@ -1,0 +1,85 @@
+"""Dashboard helpers: they must work on real-looking logs and never crash on empty ones."""
+
+import numpy as np
+import pandas as pd
+
+from src.dashboard import views as V
+
+T0 = 1_796_860_800  # a whole UTC hour
+
+
+def forecasts(issue=T0, value=100.0, written=1):
+    rows = []
+    for metric in ("aqi_us", "temp_c", "wind_dir"):
+        for h in range(1, 25):
+            rows.append({"run_id": f"r{issue}", "issue_ts": issue, "target_ts": issue + 3600 * h, "horizon_h": h,
+                         "metric": metric, "value": value + h, "unit": "x", "model_name": f"aw_{metric}",
+                         "model_version": 1, "model_family": "ridge", "written_ts": written})
+    return pd.DataFrame(rows)
+
+
+def observed(hours=48, end=T0):
+    idx = pd.date_range(end=pd.Timestamp(end, unit="s", tz="UTC"), periods=hours, freq="h")
+    return pd.DataFrame({"aqi_us": np.arange(hours, dtype=float), "temp_c": 20.0, "wind_speed_ms": 3.0,
+                         "wind_dir_sin": 1.0, "wind_dir_cos": 0.0}, index=idx)
+
+
+def test_latest_forecast_keeps_newest_issue_and_rewrite():
+    f = pd.concat([forecasts(T0 - 3600), forecasts(T0, 100, written=1), forecasts(T0, 200, written=2)])
+    latest = V.latest_forecast(f)
+    assert set(latest["issue_ts"]) == {T0}
+    assert len(latest) == 3 * 24
+    assert latest.loc[(latest["metric"] == "aqi_us") & (latest["horizon_h"] == 24), "value"].item() == 224
+    assert str(latest["time"].dt.tz) == V.TZ
+
+
+def test_cards_and_chart_table():
+    latest = V.latest_forecast(forecasts())
+    cards = V.metric_cards(latest, observed())
+    assert [c["metric"] for c in cards] == ["aqi_us", "temp_c", "wind_dir"]
+    aqi = cards[0]
+    assert aqi["now"] == 47 and aqi["in_24h"] == 124 and aqi["low"] == 101 and aqi["high"] == 124
+    df = V.history_and_forecast(latest, observed(), "aqi_us", hours_back=10)
+    assert (df["kind"] == "observed").sum() == 10 and (df["kind"] == "forecast").sum() == 24
+
+
+def test_alerts_latest_run_worst_first():
+    base = {"run_ts": T0, "issue_ts": T0, "metric": "aqi_us", "value": 1.0, "threshold": 1.0, "peak_ts": T0,
+            "message": "m", "is_new": 1, "source": "llm", "llm_model": "x", "audience": "general_public"}
+    rows = [dict(base, run_id="old", run_ts=T0 - 3600, rule="gale", hazard="g", level="severe"),
+            dict(base, run_id="new", rule="aqi_sensitive", hazard="a", level="advisory"),
+            dict(base, run_id="new", rule="aqi_very_unhealthy", hazard="b", level="severe")]
+    a = V.active_alerts(pd.DataFrame(rows))
+    assert list(a["rule"]) == ["aqi_very_unhealthy", "aqi_sensitive"]
+    none = pd.DataFrame([dict(base, run_id="n", rule="none", hazard="none", level="none")])
+    assert V.active_alerts(none).empty and V.alert_history(none).empty
+
+
+def test_drift_latest_and_events():
+    d = pd.DataFrame([
+        {"run_id": "a", "run_ts": T0, "metric": "aqi_us", "drift_type": "data", "score": 3.0, "threshold": 2.5,
+         "drifted": 1, "n": 168, "detail": "{}", "action_taken": "retraining started"},
+        {"run_id": "b", "run_ts": T0 + 3600, "metric": "aqi_us", "drift_type": "data", "score": 1.0,
+         "threshold": 2.5, "drifted": 0, "n": 168, "detail": "{}", "action_taken": "none"}])
+    latest = V.drift_latest(d)
+    assert len(latest) == 1 and latest["share_of_threshold"].item() == 0.4
+    assert len(V.drift_events(d)) == 1
+
+
+def test_forecast_errors_match_observed_hours():
+    f = forecasts(issue=T0 - 24 * 3600)
+    e = V.forecast_errors(f, observed(hours=72, end=T0))
+    assert set(e["metric"]) == {"aqi_us", "temp_c", "wind_dir"}
+    wd = e[e["metric"] == "wind_dir"]["error"].item()          # 124° forecast vs 90° observed
+    assert abs(wd - 34) < 1e-6
+
+
+def test_everything_accepts_empty_logs():
+    empty = pd.DataFrame()
+    assert V.latest_forecast(empty).empty and V.metric_cards(empty, empty) == []
+    assert V.history_and_forecast(empty, empty, "aqi_us").empty
+    assert V.active_alerts(empty).empty and V.alert_history(empty).empty and V.latest_report(empty) is None
+    assert V.run_timeline(empty).empty and V.llm_summary(empty).empty and V.failed_calls(empty).empty
+    assert V.drift_latest(empty).empty and V.drift_events(empty).empty
+    assert V.forecast_errors(empty, empty).empty
+    assert V.wind_dir_name(350) == "N" and V.wind_dir_name(225) == "SW"
