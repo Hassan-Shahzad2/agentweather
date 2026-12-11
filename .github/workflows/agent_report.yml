@@ -1,0 +1,30 @@
+# Agent performance report (for the final report): reads the agent logs in the Feature Store and
+# uploads reports/agents/summary.md and summary.json as a downloadable artifact. Started by hand.
+name: agent-report
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Install dependencies (the dashboard set is enough)
+        run: python -m pip install -r app/requirements.txt
+      - name: Agent performance
+        env:
+          HOPSWORKS_API_KEY: ${{ secrets.HOPSWORKS_API_KEY }}
+        run: python -m pipelines.agent_report
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agent-report
+          path: reports/agents
+          retention-days: 30
