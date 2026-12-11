@@ -1,5 +1,7 @@
 # Dashboard
 
+Live: **https://agentweather-m-hassan.streamlit.app/**
+
 A public Streamlit website that presents the agents' work as a weather report for Lahore.
 It **only reads** the Hopsworks Feature Store: it never trains, predicts or writes anything,
 so it is fast and cannot break the pipelines.

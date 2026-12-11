@@ -17,7 +17,7 @@ weather report, and watches for data and model drift. Every agent decision is lo
 > dashboard) are in review. The brief is tracked line by line in
 > [`docs/requirements_checklist.md`](docs/requirements_checklist.md).
 >
-> **Dashboard:** link added after the first deployment ([how to deploy](docs/dashboard.md)).
+> **Live dashboard: [agentweather-m-hassan.streamlit.app](https://agentweather-m-hassan.streamlit.app/)** ([how it works](docs/dashboard.md)).
 
 ## Architecture
 

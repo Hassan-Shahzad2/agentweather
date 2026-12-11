@@ -91,7 +91,7 @@ Forecasting System*), where it is met, and its status. Updated at the end of eac
 | Requirement | Where | Status |
 |---|---|---|
 | End-to-end, automated system with a working agentic layer | hourly features + agents, daily training, drift retraining (GitHub Actions) | ✅ |
-| Dashboard on a free host, presented as a weather report | Streamlit app `app/`, checked against the Feature Store on GitHub; deploy steps in `docs/dashboard.md` | 🟡 built, to deploy |
+| Dashboard on a free host, presented as a weather report | Streamlit Community Cloud: https://agentweather-m-hassan.streamlit.app/ (`app/`) | ✅ |
 | ... 24 h forecasts for all six metrics | Forecast page: cards and observed + forecast charts for all metrics | ✅ |
 | ... the news-style report | Weather report page, with earlier reports and the writer | ✅ |
 | ... "Agent Activity" panel with alerts | Alerts page (by audience) and Agent activity page (runs, LLM calls) | ✅ |

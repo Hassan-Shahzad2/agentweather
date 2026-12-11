@@ -43,7 +43,7 @@ flowchart LR
   against a naive baseline; a model is replaced only if the new one is better.
 - **Agent layer** (LangGraph, after every feature run): Forecast → Alert → Drift → Weather Report,
   sharing one state that is saved in the Forecast Ledger.
-- **Dashboard** (Streamlit Community Cloud): forecasts, the report, alerts, agent activity,
+- **Dashboard** ([https://agentweather-m-hassan.streamlit.app/](https://agentweather-m-hassan.streamlit.app/), Streamlit Community Cloud): forecasts, the report, alerts, agent activity,
   monitoring and model insights.
 
 Design documents: [data sources](data_sources.md), [imputation](imputation.md),
