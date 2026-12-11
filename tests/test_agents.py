@@ -174,3 +174,17 @@ def test_graph_survives_a_missing_model(tmp_path):
     final = G.run(ctx)
     assert final["status"] == "failed" and len(final["errors"]) >= 8
     assert led.read("agent_state")["status"].iloc[0] == "failed"
+
+
+def test_report_validation_accepts_nested_sections_and_synonyms():
+    import json
+
+    from src.agents import report as R
+    nested = {"headline": "Smoggy day", "summary": "Hazy.",
+              "sections": {"Air Quality": "Unhealthy.", "temperature": "Mild.", "precipitation": ["Light", "rain."],
+                           "humidity": "Humid.", "uv_index": "Low.", "wind": "Calm."},
+              "advice": "Wear a mask."}
+    data = R.validate(json.dumps(nested))
+    assert data["air_quality"] == "Unhealthy." and data["rain"] == "Light rain." and data["uv"] == "Low."
+    with pytest.raises(ValueError):
+        R.validate(json.dumps({"headline": "x", "summary": "y"}))
