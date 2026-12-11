@@ -75,6 +75,9 @@ def _log_calls(ctx: Context, state: AgentState, calls: list[dict]) -> dict:
     if calls:
         ctx.ledger.write("agent_call_log", calls)
     failed = sum(c["status"] != "ok" for c in calls)
+    for c in calls:
+        if c["status"] not in ("ok", "fallback"):
+            ctx.log(f"  [llm] {c['agent']} {c['model']} attempt {c.get('attempt')}: {c['status']}: {c['error'][:160]}")
     return {"llm_calls": state.get("llm_calls", 0) + len(calls),
             "llm_failures": state.get("llm_failures", 0) + failed}
 
