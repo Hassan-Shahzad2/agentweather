@@ -1,0 +1,173 @@
+# Hazard rules for the Alert Agent (brief §6 and §8). Rules ALONE decide whether an alert exists;
+# the LLM only words the advice. Every rule looks at the forecast for the next 24 hours.
+#
+#   stat: max | min | sum   how the 24 hourly values are summarised
+#   op:   ">=" | "<="       comparison with the threshold
+#   level: advisory < warning < severe   (higher levels of the same hazard replace lower ones)
+#
+# Sources:
+#   [EPA]      US EPA, "Technical Assistance Document for the Reporting of Daily Air Quality - the
+#              Air Quality Index (AQI)", EPA-454/B-24-002 (2024), AQI categories.
+#   [WHO-UV]   WHO, "Global Solar UV Index: A Practical Guide" (2002), exposure categories.
+#   [PMD]      Pakistan Meteorological Department, heatwave and cold-wave advisories for Punjab
+#              (heatwave: maximum temperature 40 °C and above in the plains; severe: 45 °C and above;
+#              cold wave: minimum temperature 5 °C and below; frost risk: 2 °C and below).
+#   [NOAA-HI]  NOAA / National Weather Service heat index chart (Rothfusz regression):
+#              Danger 103-124 °F (39.4-51.1 °C), Extreme danger 125 °F (51.7 °C) and above.
+#   [AMS]      American Meteorological Society Glossary, "Rain": heavy rain is more than 7.6 mm
+#              per hour. 24 h totals of 50 mm and more flood low-lying Lahore roads (PMD urban
+#              flooding advisories); used as the heavy-day rule.
+#   [BEAUFORT] WMO Beaufort scale: force 6 strong breeze 10.8 m/s, force 8 gale 17.2 m/s.
+#   [DRY]      Relative humidity below 15 % dries skin and airways and raises dust and fire risk
+#              (US NWS Red Flag criteria use RH of 15 % and below).
+
+rules:
+  - id: aqi_sensitive
+    metric: aqi_us
+    stat: max
+    op: ">="
+    threshold: 101
+    level: advisory
+    hazard: Air quality unhealthy for sensitive groups
+    source: EPA
+  - id: aqi_unhealthy
+    metric: aqi_us
+    stat: max
+    op: ">="
+    threshold: 151
+    level: warning
+    hazard: Unhealthy air quality
+    source: EPA
+  - id: aqi_very_unhealthy
+    metric: aqi_us
+    stat: max
+    op: ">="
+    threshold: 201
+    level: severe
+    hazard: Very unhealthy air quality
+    source: EPA
+  - id: aqi_hazardous
+    metric: aqi_us
+    stat: max
+    op: ">="
+    threshold: 301
+    level: severe
+    hazard: Hazardous air quality
+    source: EPA
+
+  - id: uv_very_high
+    metric: uv_index
+    stat: max
+    op: ">="
+    threshold: 8
+    level: warning
+    hazard: Very high UV
+    source: WHO-UV
+  - id: uv_extreme
+    metric: uv_index
+    stat: max
+    op: ">="
+    threshold: 11
+    level: severe
+    hazard: Extreme UV
+    source: WHO-UV
+
+  - id: heat
+    metric: temp_c
+    stat: max
+    op: ">="
+    threshold: 40
+    level: warning
+    hazard: Heatwave conditions
+    source: PMD
+  - id: heat_severe
+    metric: temp_c
+    stat: max
+    op: ">="
+    threshold: 45
+    level: severe
+    hazard: Severe heatwave
+    source: PMD
+  - id: cold
+    metric: temp_c
+    stat: min
+    op: "<="
+    threshold: 5
+    level: advisory
+    hazard: Cold-wave conditions
+    source: PMD
+  - id: frost
+    metric: temp_c
+    stat: min
+    op: "<="
+    threshold: 2
+    level: warning
+    hazard: Frost risk
+    source: PMD
+
+  - id: heat_index_danger
+    metric: heat_index_c        # computed from temperature and humidity
+    stat: max
+    op: ">="
+    threshold: 39.4
+    level: warning
+    hazard: Dangerous heat and humidity
+    source: NOAA-HI
+  - id: heat_index_extreme
+    metric: heat_index_c
+    stat: max
+    op: ">="
+    threshold: 51.7
+    level: severe
+    hazard: Extremely dangerous heat and humidity
+    source: NOAA-HI
+  - id: very_dry
+    metric: humidity_pct
+    stat: min
+    op: "<="
+    threshold: 15
+    level: advisory
+    hazard: Very dry air
+    source: DRY
+
+  - id: heavy_rain_hour
+    metric: precip_mm
+    stat: max
+    op: ">="
+    threshold: 7.6
+    level: warning
+    hazard: Heavy rain
+    source: AMS
+  - id: heavy_rain_day
+    metric: precip_mm
+    stat: sum
+    op: ">="
+    threshold: 50
+    level: severe
+    hazard: Heavy rain and urban flooding risk
+    source: AMS
+  - id: rain_likely
+    metric: rain_occurred       # rain probability (0-1)
+    stat: max
+    op: ">="
+    threshold: 0.7
+    level: advisory
+    hazard: Rain likely
+    source: AMS
+
+  - id: strong_wind
+    metric: wind_speed_ms
+    stat: max
+    op: ">="
+    threshold: 10.8
+    level: warning
+    hazard: Strong wind
+    source: BEAUFORT
+  - id: gale
+    metric: wind_speed_ms
+    stat: max
+    op: ">="
+    threshold: 17.2
+    level: severe
+    hazard: Gale-force wind
+    source: BEAUFORT
