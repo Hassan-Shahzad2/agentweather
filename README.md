@@ -13,8 +13,11 @@ weather report, and watches for data and model drift. Every agent decision is lo
 
 > **Status:** Phases 0-5 are complete: setup, ingestion, the hourly Feature Store pipeline, the
 > 4-year backfill, the EDA, and training (six model families, SHAP, Model Registry, daily
-> training). Phases 6-8 (the four agents, drift detection, full automation) are in review. The
-> brief is tracked line by line in [`docs/requirements_checklist.md`](docs/requirements_checklist.md).
+> training). Phases 6-8 (the four agents, drift detection, full automation) and Phase 9 (the
+> dashboard) are in review. The brief is tracked line by line in
+> [`docs/requirements_checklist.md`](docs/requirements_checklist.md).
+>
+> **Dashboard:** link added after the first deployment ([how to deploy](docs/dashboard.md)).
 
 ## Architecture
 
@@ -62,7 +65,8 @@ agentweather/
 ├── .github/       GitHub Actions workflows (hourly features, backfill)
 ├── docs/            data sources, issues log, report
 ├── notebooks/       exploration and EDA (00_api_exploration, 01_eda)
-├── reports/eda/     EDA figures, tables and summary.json (read by the dashboard)
+├── app/             Streamlit dashboard (pages in app/sections/)
+├── reports/         EDA and model reports: figures, tables, SHAP (read by the dashboard)
 ├── pipelines/     runnable pipelines (feature_pipeline.py, backfill.py)
 ├── scripts/         helper scripts (secret check)
 ├── tests/         unit tests (pytest), no internet or keys needed
@@ -115,6 +119,12 @@ python -m pipelines.train --report
 python -m pipelines.train
 ```
 
+Open the dashboard (reads the Feature Store; details in [`docs/dashboard.md`](docs/dashboard.md)):
+
+```powershell
+streamlit run app/streamlit_app.py
+```
+
 Run the tests:
 
 ```powershell
@@ -136,6 +146,7 @@ Before every commit, check that no key has leaked into a project file:
 - [Model choices and results](docs/model_choices.md)
 - [Agents](docs/agents.md)
 - [Drift detection](docs/drift.md)
+- [Dashboard](docs/dashboard.md)
 - [Requirements checklist](docs/requirements_checklist.md)
 - [Issues and fixes](docs/ISSUES.md)
 
