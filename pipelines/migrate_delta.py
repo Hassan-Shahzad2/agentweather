@@ -18,11 +18,13 @@ import argparse
 import sys
 import time
 
+import numpy as np
 import pandas as pd
 
 from src.agents import ledger as L
 from src.features import store as S
-from src.features.targets import FLAG_COLUMNS, TARGET_COLUMNS
+from src.features.targets import COLUMNS as TARGET_ROW_COLUMNS
+from src.features.targets import FLAG_COLUMNS, TARGET_COLUMNS, make_targets
 from src.training import registry as R
 
 CHUNK = 400_000  # rows per append: keeps memory and request sizes small
@@ -81,6 +83,38 @@ def _new_version(kind, name):
     return L.VERSION if kind == "ledger" else R.PROMOTIONS_VERSION
 
 
+def repair_targets(store, days: int = 60) -> int:
+    """Rebuild the targets of the last `days` days from the stored features, and write the rows
+    that differ. Fixes targets left stale by a failed HUDI write (target(t) != value(t + 24 h))."""
+    end = pd.Timestamp.now(tz="UTC").floor("h")
+    start = end - pd.Timedelta(days=days)
+    f = store.read_features(start, end)
+    t = store.read_targets(start, end)
+    if f.empty or t.empty:
+        return 0
+    table = f.set_index(pd.to_datetime(f["time"], utc=True)).sort_index()
+    table = table[~table.index.duplicated(keep="last")]
+    table = table.reindex(pd.date_range(table.index.min(), table.index.max(), freq="h"))
+    if table["ts"].isna().any():
+        print(f"repair: {int(table['ts'].isna().sum())} hours missing in the features, skipped")
+        return 0
+    fresh = make_targets(table)
+    stored = t.set_index(pd.to_datetime(t["time"], utc=True))
+    common = fresh.index.intersection(stored.index)
+    diff = np.zeros(len(common), dtype=bool)
+    for c in TARGET_COLUMNS + FLAG_COLUMNS:
+        a = fresh.loc[common, c].astype(float).to_numpy()
+        b = stored.loc[common, c].astype(float).to_numpy()
+        diff |= ~np.isclose(a, b, equal_nan=True)
+    wrong = common[diff]
+    if len(wrong):
+        rows = S.to_feature_rows(fresh.loc[wrong], S.city_name(), TARGET_ROW_COLUMNS)
+        store.write_targets(rows)
+    print(f"repair: {len(common):,} targets compared, {len(wrong)} rebuilt "
+          f"({', '.join(str(x) for x in wrong[:5])})")
+    return len(wrong)
+
+
 def migrate(check_only: bool = False) -> bool:
     store = S.HopsworksStore()
     fs = store.fs
@@ -118,6 +152,7 @@ def migrate(check_only: bool = False) -> bool:
             fg.insert(df.iloc[i:i + CHUNK], operation="insert")
         print(f"{label}: copied {len(df):,} rows in {time.time() - t0:.0f} s")
     if not check_only:
+        repair_targets(store)
         store.ensure_training_view(TARGET_COLUMNS, FLAG_COLUMNS + ["target_time"])
         print(f"Training Feature View ready: {S.TRAINING_VIEW} v{S.TRAINING_VIEW_VERSION}")
     return ok

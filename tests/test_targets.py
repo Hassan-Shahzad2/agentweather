@@ -49,3 +49,21 @@ def test_a_missing_hour_is_refused_instead_of_shifting_wrongly():
 def test_issue_window():
     t = make_targets(hourly(), IDX[10], IDX[20])
     assert t.index.min() == IDX[10] and t.index.max() == IDX[20]
+
+
+def test_repair_rebuilds_only_stale_targets():
+    from pipelines.migrate_delta import repair_targets
+    from src.features.store import MemoryStore, to_feature_rows
+
+    now = pd.Timestamp.now(tz="UTC").floor("h")
+    idx = pd.date_range(now - pd.Timedelta(hours=71), now, freq="h", name="time")
+    df = hourly().set_axis(idx)
+    store = MemoryStore()
+    store.write_features(to_feature_rows(df, "Lahore", list(df.columns)))
+    t = make_targets(df)
+    t.loc[idx[5], "target_temp_c"] = -99.0            # stale, as after a failed write
+    store.write_targets(to_feature_rows(t, "Lahore", COLUMNS))
+    assert repair_targets(store, days=5) == 1
+    fixed = store.targets.set_index("ts")
+    assert fixed.loc[int(idx[5].timestamp()), "target_temp_c"] == df.loc[idx[29], "temp_c"]
+    assert repair_targets(store, days=5) == 0

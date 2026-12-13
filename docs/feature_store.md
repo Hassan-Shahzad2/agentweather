@@ -55,6 +55,9 @@ Table format: **DELTA**, written by **append only** (since 2026-12-13).
   targets v1, agent logs v1, model_promotions v1) to raw/features v4, targets v3, agent logs v3,
   model_promotions v3. Safe to run again: it only copies rows newer than what the new version
   holds. The old HUDI versions can be deleted afterwards.
+- The migration also rebuilds the targets of the last 60 days from the stored features and
+  rewrites any that differ: one hour (2026-12-10 06:00 UTC) had a stale target because an old
+  HUDI write of `weather_targets` had failed while the features were updated.
 
 History: version 1 of raw/features used the date-time `fetched_at` as HUDI "precombine" key,
 and the Hopsworks merge job crashed comparing it (`Long.compareTo` in `shouldKeepNewerRecord`);
