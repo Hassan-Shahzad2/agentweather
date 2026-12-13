@@ -57,14 +57,14 @@ def test_memory_store_upserts_by_key():
     assert s.features["temp_c"].tolist() == [1.0, 5.0]
 
 
-def test_hopsworks_groups_use_hudi_and_the_right_keys():
+def test_hopsworks_groups_use_iceberg_appends_and_the_right_keys():
     from src.features.store import HopsworksStore
 
     calls = []
 
     class FakeGroup:
-        def insert(self, rows, write_options=None):
-            calls.append(("insert", len(rows), write_options))
+        def insert(self, rows, operation="upsert", write_options=None):
+            calls.append(("insert", len(rows), operation, write_options))
 
     class FakeFS:
         def get_or_create_feature_group(self, **kw):
@@ -76,9 +76,52 @@ def test_hopsworks_groups_use_hudi_and_the_right_keys():
     raw = to_raw_long([snap(161, "2026-12-06 07:07")], "Lahore")
     store.write_raw(raw)
     meta = calls[0]
-    assert meta["time_travel_format"] == "HUDI" and meta["primary_key"] == ["city", "source", "variable", "ts"]
-    assert meta["hudi_precombine_key"] == "fetched_ts" and meta["event_time"] == "time"
-    assert calls[1] == ("insert", 2, {"wait_for_job": False})
+    assert meta["time_travel_format"] == "ICEBERG" and meta["primary_key"] == ["city", "source", "variable", "ts"]
+    # no paid Hopsworks job: not a streaming group, no statistics job, no HUDI precombine
+    assert meta["stream"] is False and meta["statistics_config"] is False
+    assert "hudi_precombine_key" not in meta and meta["event_time"] == "time"
+    assert calls[1] == ("insert", 2, "insert", None)
+
+
+def test_newest_rows_keeps_the_latest_write_per_key():
+    from src.features.store import newest_rows
+
+    df = pd.DataFrame({"city": ["L"] * 4, "ts": [1, 2, 1, 2], "computed_ts": [10, 10, 20, 5],
+                       "temp_c": [1.0, 2.0, 3.0, 4.0]})
+    out = newest_rows(df, ["city", "ts"], "computed_ts").sort_values("ts")
+    assert out["temp_c"].tolist() == [3.0, 2.0]
+    only_key = newest_rows(df[["ts"]], ["city", "ts"], "computed_ts")   # a key-only read
+    assert sorted(only_key["ts"]) == [1, 2]
+
+
+def test_hopsworks_read_returns_one_row_per_key():
+    from src.features.store import FEATURES_FG, HopsworksStore
+
+    stored = pd.DataFrame({"city": ["L", "L", "L"], "ts": [3600, 3600, 7200],
+                           "time": ["1970-01-01 01:00Z", "1970-01-01 01:00Z", "1970-01-01 02:00Z"],
+                           "computed_ts": [1, 2, 1], "temp_c": [1.0, 9.0, 2.0]})
+
+    class Col:
+        def __ge__(self, o): return self
+        def __le__(self, o): return self
+        def __and__(self, o): return self
+
+    class Query:
+        def filter(self, f): return self
+        def read(self): return stored.copy()
+
+    class FakeGroup:
+        ts = Col()
+        def select_all(self): return Query()
+
+    class FakeFS:
+        def get_feature_group(self, name, version):
+            return FakeGroup()
+
+    store = HopsworksStore()
+    store._fs = FakeFS()
+    out = store._read(FEATURES_FG, pd.Timestamp(0, tz="UTC"), pd.Timestamp(9999, unit="s", tz="UTC"))
+    assert out.sort_values("ts")["temp_c"].tolist() == [9.0, 2.0]
 
 
 def test_hopsworks_write_retries_a_dropped_upload():
@@ -87,7 +130,7 @@ def test_hopsworks_write_retries_a_dropped_upload():
     attempts = []
 
     class FlakyGroup:
-        def insert(self, rows, write_options=None):
+        def insert(self, rows, operation="upsert", write_options=None):
             attempts.append(1)
             if len(attempts) < 3:
                 raise RuntimeError("KafkaError: Broker transport failure")
@@ -114,7 +157,7 @@ def test_failed_hopsworks_job_is_not_retried():
     attempts = []
 
     class FailingGroup:
-        def insert(self, rows, write_options=None):
+        def insert(self, rows, operation="upsert", write_options=None):
             attempts.append(1)
             raise JobExecutionException("The Hopsworks Job failed")
 

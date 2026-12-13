@@ -1,14 +1,19 @@
-"""Hopsworks Feature Store: two feature groups and the rules for writing them.
+"""Hopsworks Feature Store: the feature groups and the rules for writing them.
 
-raw_observations (version 2): every value exactly as a source sent it, in "long" form
+All groups are ICEBERG tables written by APPEND only; every read keeps the newest row per key
+(NEWEST_BY). That gives the same result as an upsert, without paying for a Spark job.
+
+raw_observations (version 3): every value exactly as a source sent it, in "long" form
   key: city + source + variable + ts (observed hour)  -> one row per value, never duplicated
   columns: time (event time), observed_at, fetched_at, fetched_ts, value (number), value_str (text)
   Live-only snapshots (OpenWeather current weather, AQICN) cannot be fetched again later, so
-  they are written ONCE and never overwritten. Re-fetchable sources are upserted.
+  they are written ONCE and never overwritten. Re-fetchable sources: the latest fetch wins.
 
-weather_features (version 2): one row per hour, everything the models need
-  key: city + ts (hour start, Unix seconds)            -> one row per hour, never duplicated
-  event time: time (UTC). Re-running an hour updates its row (upsert) instead of adding one.
+weather_features (version 3): one row per hour, everything the models need
+  key: city + ts (hour start, Unix seconds)            -> one row per hour after reading
+  event time: time (UTC). Re-running an hour adds a newer row, and reads return only that one.
+
+weather_targets (version 2): same key, the values at t + 24 h.
 
 The key is NEVER the city alone: then every hour would have the same key and overwrite the
 previous one.
@@ -23,19 +28,25 @@ import pandas as pd
 
 from src.utils.config import get_secret, get_settings
 
-# Version 2: v1 used a date-time column to decide which duplicate row wins, and Hopsworks'
-# HUDI merge crashed comparing it (Long.compareTo in shouldKeepNewerRecord). v2 uses whole
-# numbers (Unix seconds): fetched_ts for raw rows, computed_ts for feature rows.
-RAW_FG, FEATURES_FG, VERSION = "raw_observations", "weather_features", 2
-# Targets are new in Phase 3, so they start at version 1. Each group keeps its own version.
-TARGETS_FG, TARGETS_VERSION = "weather_targets", 1
-TRAINING_VIEW, TRAINING_VIEW_VERSION = "weather_training", 1
+# Versions: v1 -> v2 fixed a HUDI merge crash (date-time precombine key). v3 (targets v2,
+# Feature View v2) switches the table format from HUDI to ICEBERG to save compute: every HUDI
+# write started a paid Spark job on Hopsworks, while ICEBERG tables are written straight from
+# the Python client (PyIceberg), with no job at all. See docs/ISSUES.md.
+RAW_FG, FEATURES_FG, VERSION = "raw_observations", "weather_features", 3
+TARGETS_FG, TARGETS_VERSION = "weather_targets", 2
+TRAINING_VIEW, TRAINING_VIEW_VERSION = "weather_training", 2
+# The HUDI versions the data is copied from (pipelines/migrate_iceberg.py).
+OLD_VERSIONS = {"raw_observations": 2, "weather_features": 2, "weather_targets": 1}
 GROUP_VERSIONS = {RAW_FG: VERSION, FEATURES_FG: VERSION, TARGETS_FG: TARGETS_VERSION}
 SNAPSHOT_SOURCES = {"owm_weather", "aqicn"}
 RAW_KEY = ["city", "source", "variable", "ts"]
 FEATURE_KEY = ["city", "ts"]
 META = {"source", "observed_at", "fetched_at"}
-TABLE_FORMAT = "HUDI"
+TABLE_FORMAT = "ICEBERG"
+# Writes only APPEND rows (cheap: no read of the table). A key written again (a re-run hour, a
+# later fetch) therefore has several rows; every read keeps the newest one, by this column.
+NEWEST_BY = {RAW_FG: (RAW_KEY, "fetched_ts"), FEATURES_FG: (FEATURE_KEY, "computed_ts"),
+             TARGETS_FG: (FEATURE_KEY, "computed_ts")}
 INT_FEATURES = {"ts", "computed_ts", "target_rain_occurred", "hour_local", "day_of_week", "day_of_month", "month", "is_weekend", "rain_occurred"}
 
 
@@ -55,6 +66,18 @@ def hour_ts(t: pd.Series) -> pd.Series:
 
 
 # ---------- raw tables <-> long rows ----------
+
+def newest_rows(df: pd.DataFrame, key: list[str], order: str) -> pd.DataFrame:
+    """One row per key: the one with the largest `order` value (the latest write wins).
+
+    Works on a subset of columns too (e.g. only the key): then plain duplicates are dropped."""
+    if df.empty:
+        return df
+    key = [k for k in key if k in df.columns]
+    if order in df.columns:
+        df = df.sort_values(order, kind="stable")
+    return df.drop_duplicates(subset=key or None, keep="last").reset_index(drop=True)
+
 
 def to_raw_long(frames: list[pd.DataFrame], city: str) -> pd.DataFrame:
     """Raw source tables (one column per variable) -> long rows (one row per value)."""
@@ -284,17 +307,16 @@ class HopsworksStore(Store):
         except Exception as e:  # noqa: BLE001
             print(f"(could not read the Hopsworks job log: {type(e).__name__}: {e})")
 
-    def _group(self, name, key, description, create: bool, precombine: str | None = None):
+    def _group(self, name, key, description, create: bool):
         version = GROUP_VERSIONS[name]
         if not create:
             return self.fs.get_feature_group(name, version=version)  # None if it does not exist yet
-        # HUDI: Hopsworks writes the data with its own job, so no extra library is needed on the
-        # client. The default (DELTA) needs a library that only installs on Linux and Apple-chip
-        # Macs, so it fails on Windows. Same format everywhere: PC and GitHub Actions.
+        # ICEBERG + stream=False: the client writes the table itself (PyIceberg, pure Python, so
+        # it works on Windows too) and Hopsworks starts no Spark job, which costs compute budget.
         return self.fs.get_or_create_feature_group(
             name=name, version=version, primary_key=key, event_time="time",
             description=description, online_enabled=False, time_travel_format=TABLE_FORMAT,
-            hudi_precombine_key=precombine)
+            stream=False, statistics_config=False)
 
     def _read(self, name, start, end, columns: list[str] | None = None):
         fg = self._group(name, None, None, create=False)
@@ -303,20 +325,23 @@ class HopsworksStore(Store):
         a, b = int(pd.Timestamp(start).timestamp()), int(pd.Timestamp(end).timestamp())
         query = fg.select(columns) if columns else fg.select_all()
         df = query.filter((fg.ts >= a) & (fg.ts <= b)).read()
+        key, order = NEWEST_BY[name]
+        df = newest_rows(df, key, order)
         for c in ("time", "observed_at", "fetched_at"):
             if c in df:
                 df[c] = pd.to_datetime(df[c], utc=True)
         return df
 
-    def _write(self, name, key, description, rows, precombine=None):
+    def _write(self, name, key, description, rows):
         if rows.empty:
             return
-        fg = self._group(name, key, description, create=True, precombine=precombine)
-        # The upload channel (Kafka) sometimes drops ("Broker transport failure"). Retrying is
-        # safe: inserts are upserts by primary key, so rows sent twice are still stored once.
+        rows = newest_rows(rows, *NEWEST_BY[name])
+        fg = self._group(name, key, description, create=True)
+        # A write sometimes fails on the network. Retrying is safe: rows are appended, and a
+        # row sent twice is harmless because reads keep only the newest row per key.
         for attempt in range(self.retries + 1):
             try:
-                fg.insert(rows, write_options={"wait_for_job": self.wait})
+                fg.insert(rows, operation="insert")
                 return
             except Exception as e:  # noqa: BLE001 - the client raises several error types
                 # A failed Hopsworks job is not a network hiccup: retrying repeats the same
@@ -336,12 +361,11 @@ class HopsworksStore(Store):
 
     def write_raw(self, rows):
         self._write(RAW_FG, RAW_KEY, "Raw values from every source, one row per value "
-                    "(city, source, variable, observed hour). Snapshots are written once.", rows,
-                    precombine="fetched_ts")  # same key twice: the later fetch wins
+                    "(city, source, variable, observed hour). Snapshots are written once.", rows)  # same key twice: the later fetch wins
 
     def write_features(self, rows):
         self._write(FEATURES_FG, FEATURE_KEY, "Hourly fused, imputed and engineered features "
-                    "for Lahore (UTC), one row per hour.", rows, precombine="computed_ts")
+                    "for Lahore (UTC), one row per hour.", rows)
 
     def read_features(self, start, end):
         return self._read(FEATURES_FG, start, end)
@@ -357,7 +381,7 @@ class HopsworksStore(Store):
     def write_targets(self, rows):
         self._write(TARGETS_FG, FEATURE_KEY, "24-hours-ahead targets for each issue hour t: "
                     "target_<metric> = metric at t + 24 h, with imputation flags. The newest 24 "
-                    "hours have no row (forecast only).", rows, precombine="computed_ts")
+                    "hours have no row (forecast only).", rows)
 
     def read_targets(self, start, end):
         return self._read(TARGETS_FG, start, end)
