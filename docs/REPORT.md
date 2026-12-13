@@ -251,7 +251,7 @@ The full log with dates is in [ISSUES.md](ISSUES.md). The most important ones:
 | Issue | Fix |
 |---|---|
 | No AQICN station in Lahore; the nearest is Amritsar (India) | used as a regional feature only, with its real observation time |
-| Hopsworks Delta tables need a library that does not install on Windows | Hudi tables |
+| Hopsworks Delta tables need a library that does not install on Windows | Hudi tables at first; later Delta again, with all writes on GitHub (see the compute-budget row) |
 | Hudi rejected a timestamp as the "newest row wins" key; second writes failed | integer second-based key; tables recreated as version 2 |
 | Upload channel to Hopsworks sometimes drops | automatic retries with backoff |
 | GitHub runs the hourly schedule late or skips runs | two time slots per hour, each run redoes the last 24 hours; an external hourly trigger (cron-job.org) is being added |
@@ -261,6 +261,7 @@ The full log with dates is in [ISSUES.md](ISSUES.md). The most important ones:
 | PSI drift fired most weeks | seasonal z-score (section 6.2) |
 | Heat index formula gave 131 °C outside its range | capped at 60 °C, the end of the NOAA chart |
 | Model drift found no matching hours on pandas 3 | time conversion that works for every time unit |
+| Hopsworks free compute budget at 80 % after two weeks: every Hudi write started a paid Spark job (about 9 per hourly run) | hourly trigger paused; all tables moved to Delta, written directly by the client (no job), append-only with newest-row-wins reads; data copied by `pipelines/migrate_delta.py` (Iceberg was tried first but still used the paid job from GitHub) |
 
 ## 8. Limitations and future work
 
