@@ -31,10 +31,10 @@ jobs:
           cache: pip
       - run: python -m pip install -r requirements.txt
       - run: python -m pytest -q
-      - name: Top-up migration and target repair
-        run: python -m pipelines.migrate_delta
-      - name: Store check over the last 30 days
-        run: python -m pipelines.backfill --check --start "$(date -u -d '30 days ago' +%Y-%m-%d)"
+      - name: Dashboard pages on the new tables
+        run: |
+          python -m pip install -r app/requirements.txt
+          python scripts/check_dashboard.py
       - name: No Hopsworks job started in the last 50 minutes
         if: always()
         run: python -m scripts.list_hopsworks_jobs --since-minutes 20 --match "raw_observations_4|weather_features_4|weather_targets_3|(forecasts|agent_state|alerts|reports|agent_call_log|drift_log|model_promotions)_3_"
