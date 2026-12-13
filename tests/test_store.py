@@ -57,7 +57,7 @@ def test_memory_store_upserts_by_key():
     assert s.features["temp_c"].tolist() == [1.0, 5.0]
 
 
-def test_hopsworks_groups_use_iceberg_appends_and_the_right_keys():
+def test_hopsworks_groups_use_delta_appends_and_the_right_keys():
     from src.features.store import HopsworksStore
 
     calls = []
@@ -76,7 +76,7 @@ def test_hopsworks_groups_use_iceberg_appends_and_the_right_keys():
     raw = to_raw_long([snap(161, "2026-12-06 07:07")], "Lahore")
     store.write_raw(raw)
     meta = calls[0]
-    assert meta["time_travel_format"] == "ICEBERG" and meta["primary_key"] == ["city", "source", "variable", "ts"]
+    assert meta["time_travel_format"] == "DELTA" and meta["primary_key"] == ["city", "source", "variable", "ts"]
     # no paid Hopsworks job: not a streaming group, no statistics job, no HUDI precombine
     assert meta["stream"] is False and meta["statistics_config"] is False
     assert "hudi_precombine_key" not in meta and meta["event_time"] == "time"

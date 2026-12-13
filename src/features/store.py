@@ -1,19 +1,19 @@
 """Hopsworks Feature Store: the feature groups and the rules for writing them.
 
-All groups are ICEBERG tables written by APPEND only; every read keeps the newest row per key
+All groups are DELTA tables written by APPEND only; every read keeps the newest row per key
 (NEWEST_BY). That gives the same result as an upsert, without paying for a Spark job.
 
-raw_observations (version 3): every value exactly as a source sent it, in "long" form
+raw_observations (version 4): every value exactly as a source sent it, in "long" form
   key: city + source + variable + ts (observed hour)  -> one row per value, never duplicated
   columns: time (event time), observed_at, fetched_at, fetched_ts, value (number), value_str (text)
   Live-only snapshots (OpenWeather current weather, AQICN) cannot be fetched again later, so
   they are written ONCE and never overwritten. Re-fetchable sources: the latest fetch wins.
 
-weather_features (version 3): one row per hour, everything the models need
+weather_features (version 4): one row per hour, everything the models need
   key: city + ts (hour start, Unix seconds)            -> one row per hour after reading
   event time: time (UTC). Re-running an hour adds a newer row, and reads return only that one.
 
-weather_targets (version 2): same key, the values at t + 24 h.
+weather_targets (version 3): same key, the values at t + 24 h.
 
 The key is NEVER the city alone: then every hour would have the same key and overwrite the
 previous one.
@@ -28,21 +28,22 @@ import pandas as pd
 
 from src.utils.config import get_secret, get_settings
 
-# Versions: v1 -> v2 fixed a HUDI merge crash (date-time precombine key). v3 (targets v2,
-# Feature View v2) switches the table format from HUDI to ICEBERG to save compute: every HUDI
-# write started a paid Spark job on Hopsworks, while ICEBERG tables are written straight from
-# the Python client (PyIceberg), with no job at all. See docs/ISSUES.md.
-RAW_FG, FEATURES_FG, VERSION = "raw_observations", "weather_features", 3
-TARGETS_FG, TARGETS_VERSION = "weather_targets", 2
-TRAINING_VIEW, TRAINING_VIEW_VERSION = "weather_training", 2
-# The HUDI versions the data is copied from (pipelines/migrate_iceberg.py).
+# Versions: v1 -> v2 fixed a HUDI merge crash (date-time precombine key). v4 (targets v3,
+# Feature View v3) switches the table format from HUDI to DELTA to save compute: every HUDI
+# write started a paid Spark job on Hopsworks, while DELTA tables are written straight from the
+# Python client (delta-rs), with no job at all. (v3 tried ICEBERG, but Hopsworks routes ICEBERG
+# writes from external clients like GitHub Actions through the same paid job.) docs/ISSUES.md.
+RAW_FG, FEATURES_FG, VERSION = "raw_observations", "weather_features", 4
+TARGETS_FG, TARGETS_VERSION = "weather_targets", 3
+TRAINING_VIEW, TRAINING_VIEW_VERSION = "weather_training", 3
+# The HUDI versions the data is copied from (pipelines/migrate_delta.py).
 OLD_VERSIONS = {"raw_observations": 2, "weather_features": 2, "weather_targets": 1}
 GROUP_VERSIONS = {RAW_FG: VERSION, FEATURES_FG: VERSION, TARGETS_FG: TARGETS_VERSION}
 SNAPSHOT_SOURCES = {"owm_weather", "aqicn"}
 RAW_KEY = ["city", "source", "variable", "ts"]
 FEATURE_KEY = ["city", "ts"]
 META = {"source", "observed_at", "fetched_at"}
-TABLE_FORMAT = "ICEBERG"
+TABLE_FORMAT = "DELTA"
 # Writes only APPEND rows (cheap: no read of the table). A key written again (a re-run hour, a
 # later fetch) therefore has several rows; every read keeps the newest one, by this column.
 NEWEST_BY = {RAW_FG: (RAW_KEY, "fetched_ts"), FEATURES_FG: (FEATURE_KEY, "computed_ts"),
@@ -311,8 +312,9 @@ class HopsworksStore(Store):
         version = GROUP_VERSIONS[name]
         if not create:
             return self.fs.get_feature_group(name, version=version)  # None if it does not exist yet
-        # ICEBERG + stream=False: the client writes the table itself (PyIceberg, pure Python, so
-        # it works on Windows too) and Hopsworks starts no Spark job, which costs compute budget.
+        # DELTA + stream=False: the client writes the table itself (delta-rs) and Hopsworks starts
+        # no Spark job, which costs compute budget. delta-rs only installs on Linux and Apple-chip
+        # Macs, so writes run on GitHub Actions; on Windows use --dry-run (reads work everywhere).
         return self.fs.get_or_create_feature_group(
             name=name, version=version, primary_key=key, event_time="time",
             description=description, online_enabled=False, time_travel_format=TABLE_FORMAT,

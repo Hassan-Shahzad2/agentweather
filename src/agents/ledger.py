@@ -13,7 +13,7 @@
 
 Every forecast is kept (not only the newest one per target hour), so model drift can be
 measured at a fixed horizon. Every row carries the run_id of the graph run that wrote it,
-and `written_ts` (whole seconds). Groups are ICEBERG tables written by append only (no paid
+and `written_ts` (whole seconds). Groups are DELTA tables written by append only (no paid
 Hopsworks job); writing a key again adds a row, and reads keep the newest one by written_ts.
 """
 
@@ -35,7 +35,7 @@ GROUPS = {
     "agent_call_log": (["call_id"], "Every LLM call: prompt, response, latency, status. Failed calls = failure log."),
     "drift_log": (["run_id", "metric", "drift_type"], "Every drift check: score, threshold, action taken."),
 }
-VERSION = 2  # v1 was HUDI (a paid Spark job per write); v2 is ICEBERG
+VERSION = 3  # v1 HUDI (a paid Spark job per write), v2 ICEBERG (also a job from GitHub), v3 DELTA
 OLD_VERSION = 1
 # Fixed columns and types: Hopsworks needs the same schema on every write.
 S, I, F = "str", "int", "float"
@@ -163,7 +163,7 @@ class HopsworksLedger(Ledger):
         key, description = GROUPS[name]
         return self.fs.get_or_create_feature_group(
             name=name, version=VERSION, primary_key=key, description=description,
-            online_enabled=False, time_travel_format="ICEBERG", stream=False, statistics_config=False)
+            online_enabled=False, time_travel_format="DELTA", stream=False, statistics_config=False)
 
     def write(self, name, rows):
         df = prepare(name, rows)
