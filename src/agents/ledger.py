@@ -13,7 +13,8 @@
 
 Every forecast is kept (not only the newest one per target hour), so model drift can be
 measured at a fixed horizon. Every row carries the run_id of the graph run that wrote it,
-and `written_ts` (whole seconds), the HUDI precombine key: writing a key again replaces it.
+and `written_ts` (whole seconds). Groups are ICEBERG tables written by append only (no paid
+Hopsworks job); writing a key again adds a row, and reads keep the newest one by written_ts.
 """
 
 from __future__ import annotations
@@ -34,7 +35,8 @@ GROUPS = {
     "agent_call_log": (["call_id"], "Every LLM call: prompt, response, latency, status. Failed calls = failure log."),
     "drift_log": (["run_id", "metric", "drift_type"], "Every drift check: score, threshold, action taken."),
 }
-VERSION = 1
+VERSION = 2  # v1 was HUDI (a paid Spark job per write); v2 is ICEBERG
+OLD_VERSION = 1
 # Fixed columns and types: Hopsworks needs the same schema on every write.
 S, I, F = "str", "int", "float"
 SCHEMAS = {
@@ -125,6 +127,16 @@ class MemoryLedger(Ledger):
         return df
 
 
+def newest(name: str, df: pd.DataFrame) -> pd.DataFrame:
+    """One row per key of group `name`: the most recently written one."""
+    if df.empty:
+        return df
+    key = [k for k in GROUPS[name][0] if k in df.columns]
+    if "written_ts" in df.columns:
+        df = df.sort_values("written_ts", kind="stable")
+    return df.drop_duplicates(subset=key or None, keep="last").reset_index(drop=True)
+
+
 class HopsworksLedger(Ledger):
     def __init__(self, fs=None, wait: bool = False):
         self._fs, self.wait = fs, wait
@@ -151,7 +163,7 @@ class HopsworksLedger(Ledger):
         key, description = GROUPS[name]
         return self.fs.get_or_create_feature_group(
             name=name, version=VERSION, primary_key=key, description=description,
-            online_enabled=False, time_travel_format="HUDI", hudi_precombine_key="written_ts")
+            online_enabled=False, time_travel_format="ICEBERG", stream=False, statistics_config=False)
 
     def write(self, name, rows):
         df = prepare(name, rows)
@@ -160,10 +172,10 @@ class HopsworksLedger(Ledger):
         fg = self._group(name, create=True)
         for attempt in range(4):                     # the upload channel sometimes drops
             try:
-                fg.insert(df, write_options={"wait_for_job": self.wait})
+                fg.insert(df, operation="insert")
                 return
             except Exception as e:  # noqa: BLE001
-                if "JobExecution" in type(e).__name__ or attempt == 3:
+                if attempt == 3:
                     raise
                 print(f"[retry] writing {name} failed ({type(e).__name__}); trying again in {15 * 2 ** attempt} s")
                 time.sleep(15 * 2 ** attempt)
@@ -177,7 +189,7 @@ class HopsworksLedger(Ledger):
         if since_ts is not None:
             q = q.filter(getattr(fg, col) >= int(since_ts))
         try:
-            return q.read()
+            return newest(name, q.read())
         except Exception as e:  # noqa: BLE001 - e.g. the group exists but has no data yet
             print(f"[warn] reading {name} failed ({type(e).__name__}: {str(e)[:150]}); treating as empty")
             return pd.DataFrame()

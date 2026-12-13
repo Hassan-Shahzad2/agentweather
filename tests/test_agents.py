@@ -188,3 +188,35 @@ def test_report_validation_accepts_nested_sections_and_synonyms():
     assert data["air_quality"] == "Unhealthy." and data["rain"] == "Light rain." and data["uv"] == "Low."
     with pytest.raises(ValueError):
         R.validate(json.dumps({"headline": "x", "summary": "y"}))
+
+
+def test_hopsworks_ledger_appends_to_iceberg_and_reads_the_newest_row():
+    from src.agents import ledger as L
+
+    calls, stored = [], []
+
+    class Query:
+        def filter(self, f): return self
+        def read(self): return pd.concat(stored, ignore_index=True)
+
+    class FakeGroup:
+        def insert(self, df, operation="upsert", write_options=None):
+            calls.append(operation)
+            stored.append(df)
+        def select_all(self): return Query()
+
+    class FakeFS:
+        def get_or_create_feature_group(self, **kw):
+            calls.append(kw)
+            return FakeGroup()
+        def get_feature_group(self, name, version):
+            return FakeGroup()
+
+    led = L.HopsworksLedger(fs=FakeFS())
+    led.write("reports", [{"run_id": "r1", "headline": "old"}])
+    stored[0]["written_ts"] = 1
+    led.write("reports", [{"run_id": "r1", "headline": "new"}])
+    assert calls[0]["time_travel_format"] == "ICEBERG" and calls[0]["stream"] is False
+    assert "insert" in calls
+    out = led.read("reports")
+    assert out["headline"].tolist() == ["new"]

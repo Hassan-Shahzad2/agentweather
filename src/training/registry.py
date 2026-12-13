@@ -20,7 +20,7 @@ import joblib
 import pandas as pd
 
 MODEL_PREFIX = "aw_"          # Hopsworks model names: aw_aqi_us, aw_wind_dir, ...
-PROMOTIONS_FG, PROMOTIONS_VERSION = "model_promotions", 1
+PROMOTIONS_FG, PROMOTIONS_VERSION = "model_promotions", 2  # v1 was HUDI, v2 ICEBERG (no paid job)
 
 
 @dataclass
@@ -143,8 +143,8 @@ class HopsworksRegistry(Registry):
             name=PROMOTIONS_FG, version=PROMOTIONS_VERSION, primary_key=["metric", "decided_ts"],
             description="Every Model Registry promotion decision: candidate vs production on the "
                         "same validation window (kept or replaced).",
-            online_enabled=False, time_travel_format="HUDI", hudi_precombine_key="decided_ts")
-        fg.insert(pd.DataFrame(rows), write_options={"wait_for_job": True})
+            online_enabled=False, time_travel_format="ICEBERG", stream=False, statistics_config=False)
+        fg.insert(pd.DataFrame(rows), operation="insert")
 
 
 def decide(metric: str, candidate_score: float, naive_score: float, current_score: float | None,
