@@ -11,20 +11,20 @@ Tests: `tests/test_store.py`, `tests/test_engineering.py`, `tests/test_pipeline.
 3. **Merge** stored and fresh raw values (rules below) and write the new ones back.
 4. **Fuse and impute** (Phase 1), then **compute features** (`engineering.py`).
 5. **Check**: exactly one row per hour, no target left empty. Otherwise the run fails (exit code 1).
-6. **Upsert** the 24 hourly rows into `weather_features`.
+6. **Append** the 24 hourly rows to `weather_features` (reads keep the newest row per hour).
 
 Every run reprocesses the last 24 hours, not just the newest one, so a run that GitHub started
 late or skipped is repaired by the next one, and late data is picked up.
 
-## Feature groups (Hopsworks, version 2)
+## Feature groups (Hopsworks, ICEBERG)
 
 | Feature group | One row per | Primary key | Event time | Rows per year |
 |---|---|---|---|---|
-| `raw_observations` | value (source, variable, observed hour) | city, source, variable, ts | time | about 400,000 |
-| `weather_features` | hour | city, ts | time | 8,760 |
-| `weather_targets` (v1) | issue hour t | city, ts | time | 8,760 |
+| `raw_observations` (v3) | value (source, variable, observed hour) | city, source, variable, ts | time | about 400,000 |
+| `weather_features` (v3) | hour | city, ts | time | 8,760 |
+| `weather_targets` (v2) | issue hour t | city, ts | time | 8,760 |
 
-Feature View `weather_training` (v1) joins `weather_features` and `weather_targets` on
+Feature View `weather_training` (v2) joins `weather_features` and `weather_targets` on
 (city, ts) with an inner join, so only hours that already have a target reach training.
 
 `ts` is the hour start in Unix seconds (UTC). The key always contains the hour: a key of only
@@ -33,18 +33,28 @@ Feature View `weather_training` (v1) joins `weather_features` and `weather_targe
 Both groups are offline only (`online_enabled=False`): the models read history in batches, and
 offline storage has no limits on long text columns.
 
-Table format: **HUDI**. Hopsworks' default (DELTA) writes from the client and needs a library
-that only installs on Linux and Apple-chip Macs, so it fails on Windows. With HUDI the client
-sends the rows and a Hopsworks job writes them, the same way from a Windows PC and from GitHub
-Actions.
+Table format: **ICEBERG**, written by **append only** (since 2026-12-13).
 
-When the same key arrives twice, HUDI keeps the row with the larger "precombine" value. That
-value must be a plain number: version 1 used the date-time `fetched_at`, and the Hopsworks
-merge job crashed comparing it on the second write (`Long.compareTo` in
-`shouldKeepNewerRecord`). Version 2 uses whole Unix seconds: `fetched_ts` in
-`raw_observations` (the later fetch wins) and `computed_ts` in `weather_features` (the newest
-computation wins). Version 1 of both groups only held the first 24 test hours and can be
-deleted.
+- Every write to a HUDI group started a Spark job on Hopsworks ("offline materialization"),
+  about 9 per hourly run (raw, features, targets and the agent logs). Those jobs used up 80 %
+  of the free tier's $10 monthly compute budget within two weeks.
+- ICEBERG groups with `stream=False` are written by the Python client itself (PyIceberg, which
+  also works on Windows), so a write starts **no job**. Statistics jobs are switched off too
+  (`statistics_config=False`).
+- Writes only append. A key written again (a re-run hour, a later fetch) gets a second row, and
+  every read keeps the newest one: by `fetched_ts` in `raw_observations`, `computed_ts` in
+  `weather_features` and `weather_targets`, `written_ts` in the agent logs
+  (`newest_rows()` in `store.py`). This gives the same result as an upsert without reading and
+  rewriting the table on every write (a PyIceberg upsert took about 20 s per hourly run).
+- The Feature View is only a catalogue entry: training reads features and targets with
+  `read_features()` / `read_targets()`, which drop the older duplicates first.
+- `pipelines/migrate_iceberg.py` copied all data from the HUDI versions (raw v2, features v2,
+  targets v1, agent logs v1, model_promotions v1). It is safe to run again: it only copies rows
+  newer than what the new version holds. The old HUDI versions can be deleted afterwards.
+
+History: version 1 of raw/features used the date-time `fetched_at` as HUDI "precombine" key,
+and the Hopsworks merge job crashed comparing it (`Long.compareTo` in `shouldKeepNewerRecord`);
+version 2 used whole Unix seconds. Both are now replaced by the ICEBERG versions.
 
 ## Raw data rules ("never overwrite raw data with cleaned values")
 
@@ -53,8 +63,8 @@ deleted.
 - **Live-only snapshots** (OpenWeather current weather, AQICN) cannot be fetched again later.
   They are written **once**; a later fetch of the same reading never replaces the first one,
   so `fetched_at` keeps the moment we first knew it.
-- **Re-fetchable sources** (Open-Meteo, OpenWeather air pollution) are upserted, so a value the
-  provider revised replaces the older one.
+- **Re-fetchable sources** (Open-Meteo, OpenWeather air pollution) keep the latest fetch, so a value
+  the provider revised replaces the older one.
 - Features are always computed from raw values. If a feature bug is found later, the features
   can be rebuilt from `raw_observations` without losing anything.
 
@@ -107,8 +117,9 @@ feature-group/label split visible in Hopsworks and lets the Feature View do the 
 so training and live data come from one code path.
 
 - The window is cut into calendar months, written in batches of 6 months (one download per
-  batch, then each month is computed from it). Each batch waits for Hopsworks to finish before
-  the next one, because two HUDI writes to one table at once can conflict.
+  batch, then each month is computed from it). Batches are written one after another, and the
+  hourly job and the backfill share one GitHub concurrency group, so two writers never commit to
+  the same table at once.
 - Resumable: a batch whose hours are all stored already is skipped.
 - Months within the last 7 days also merge the stored live snapshots (OpenWeather now, AQICN).
 - At the end it creates the Feature View `weather_training`.

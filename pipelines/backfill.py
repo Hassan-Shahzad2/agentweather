@@ -10,7 +10,7 @@ How it works
   compute(): same fetch, fusion, imputation, features and targets as the hourly job, so training
   data and live data are built by one code path (brief BF-1).
 - Months are written in batches (default 6 months), one batch at a time, waiting for Hopsworks
-  to finish each write: two HUDI writes to the same table at once can conflict.
+  to finish each write.
 - Resumable: a batch whose hours are all in weather_features already is skipped, so after a
   failure you just run the same command again.
 """
