@@ -16,15 +16,15 @@ Tests: `tests/test_store.py`, `tests/test_engineering.py`, `tests/test_pipeline.
 Every run reprocesses the last 24 hours, not just the newest one, so a run that GitHub started
 late or skipped is repaired by the next one, and late data is picked up.
 
-## Feature groups (Hopsworks, ICEBERG)
+## Feature groups (Hopsworks, DELTA)
 
 | Feature group | One row per | Primary key | Event time | Rows per year |
 |---|---|---|---|---|
-| `raw_observations` (v3) | value (source, variable, observed hour) | city, source, variable, ts | time | about 400,000 |
-| `weather_features` (v3) | hour | city, ts | time | 8,760 |
-| `weather_targets` (v2) | issue hour t | city, ts | time | 8,760 |
+| `raw_observations` (v4) | value (source, variable, observed hour) | city, source, variable, ts | time | about 400,000 |
+| `weather_features` (v4) | hour | city, ts | time | 8,760 |
+| `weather_targets` (v3) | issue hour t | city, ts | time | 8,760 |
 
-Feature View `weather_training` (v2) joins `weather_features` and `weather_targets` on
+Feature View `weather_training` (v3) joins `weather_features` and `weather_targets` on
 (city, ts) with an inner join, so only hours that already have a target reach training.
 
 `ts` is the hour start in Unix seconds (UTC). The key always contains the hour: a key of only
@@ -33,28 +33,32 @@ Feature View `weather_training` (v2) joins `weather_features` and `weather_targe
 Both groups are offline only (`online_enabled=False`): the models read history in batches, and
 offline storage has no limits on long text columns.
 
-Table format: **ICEBERG**, written by **append only** (since 2026-12-13).
+Table format: **DELTA**, written by **append only** (since 2026-12-13).
 
 - Every write to a HUDI group started a Spark job on Hopsworks ("offline materialization"),
-  about 9 per hourly run (raw, features, targets and the agent logs). Those jobs used up 80 %
-  of the free tier's $10 monthly compute budget within two weeks.
-- ICEBERG groups with `stream=False` are written by the Python client itself (PyIceberg, which
-  also works on Windows), so a write starts **no job**. Statistics jobs are switched off too
-  (`statistics_config=False`).
+  plus a statistics job: about 9-18 jobs per hourly run (raw, features, targets and the agent
+  logs). They used 80 % of the free tier's $10 monthly compute budget within two weeks.
+- DELTA groups with `stream=False` are written by the Python client itself (delta-rs), so a write
+  starts **no job**. Statistics jobs are switched off too (`statistics_config=False`).
+- First try: ICEBERG. Hopsworks 5.2.5 routes ICEBERG writes from *external* clients (GitHub
+  Actions) through the same paid job, so it saved nothing; those test groups were deleted.
+- delta-rs (`hops-deltalake`) only installs on Linux and Apple-chip Macs. All writes run on
+  GitHub Actions; on a Windows PC use `--dry-run`. Reading (dashboard, training) works everywhere.
 - Writes only append. A key written again (a re-run hour, a later fetch) gets a second row, and
   every read keeps the newest one: by `fetched_ts` in `raw_observations`, `computed_ts` in
   `weather_features` and `weather_targets`, `written_ts` in the agent logs
-  (`newest_rows()` in `store.py`). This gives the same result as an upsert without reading and
-  rewriting the table on every write (a PyIceberg upsert took about 20 s per hourly run).
+  (`newest_rows()` in `store.py`). Same result as an upsert, without rewriting table files on
+  every write.
 - The Feature View is only a catalogue entry: training reads features and targets with
   `read_features()` / `read_targets()`, which drop the older duplicates first.
-- `pipelines/migrate_iceberg.py` copied all data from the HUDI versions (raw v2, features v2,
-  targets v1, agent logs v1, model_promotions v1). It is safe to run again: it only copies rows
-  newer than what the new version holds. The old HUDI versions can be deleted afterwards.
+- `pipelines/migrate_delta.py` copied all data from the HUDI versions (raw v2, features v2,
+  targets v1, agent logs v1, model_promotions v1) to raw/features v4, targets v3, agent logs v3,
+  model_promotions v3. Safe to run again: it only copies rows newer than what the new version
+  holds. The old HUDI versions can be deleted afterwards.
 
 History: version 1 of raw/features used the date-time `fetched_at` as HUDI "precombine" key,
 and the Hopsworks merge job crashed comparing it (`Long.compareTo` in `shouldKeepNewerRecord`);
-version 2 used whole Unix seconds. Both are now replaced by the ICEBERG versions.
+version 2 used whole Unix seconds. Both are now replaced by the DELTA versions.
 
 ## Raw data rules ("never overwrite raw data with cleaned values")
 
