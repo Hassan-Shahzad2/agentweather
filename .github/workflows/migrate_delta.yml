@@ -1,7 +1,7 @@
-# One-off: copy the Feature Store from the old HUDI versions to the new ICEBERG versions
-# (pipelines/migrate_iceberg.py). Safe to run again: it only copies rows the new versions miss.
-# Run it once after merging the ICEBERG switch: Actions -> migrate-iceberg -> Run workflow.
-name: migrate-iceberg
+# One-off: copy the Feature Store from the old HUDI versions to the new DELTA versions
+# (pipelines/migrate_delta.py). Safe to run again: it only copies rows the new versions miss.
+# Run it once after merging the DELTA switch: Actions -> migrate-delta -> Run workflow.
+name: migrate-delta
 
 on:
   workflow_dispatch:
@@ -25,11 +25,11 @@ jobs:
           cache: pip
       - name: Install dependencies
         run: python -m pip install -r requirements.txt
-      - name: Copy HUDI -> ICEBERG
+      - name: Copy HUDI -> DELTA
         env:
           HOPSWORKS_API_KEY: ${{ secrets.HOPSWORKS_API_KEY }}
-        run: python -m pipelines.migrate_iceberg
+        run: python -m pipelines.migrate_delta
       - name: Check nothing is left to copy
         env:
           HOPSWORKS_API_KEY: ${{ secrets.HOPSWORKS_API_KEY }}
-        run: python -m pipelines.migrate_iceberg --check
+        run: python -m pipelines.migrate_delta --check

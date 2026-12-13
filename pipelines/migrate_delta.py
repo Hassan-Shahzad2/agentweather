@@ -1,15 +1,15 @@
-"""Copy every Feature Store table from its old HUDI version to the new ICEBERG version.
+"""Copy every Feature Store table from its old HUDI version to the new DELTA version.
 
 Why: every write to a HUDI feature group starts a Spark job on Hopsworks, and those jobs use the
-free tier's monthly compute budget (about 9 jobs per hourly run). ICEBERG feature groups are
-written straight from Python (PyIceberg), with no job. See docs/ISSUES.md.
+free tier's monthly compute budget (about 9 jobs per hourly run). DELTA feature groups are
+written straight from Python (delta-rs), with no job. See docs/ISSUES.md.
 
-Reads use the Hopsworks Query Service (no job). Writes are appends to the new ICEBERG tables.
+Reads use the Hopsworks Query Service (no job). Writes are appends to the new DELTA tables.
 Safe to run again: each table only copies rows newer than what the new version already holds
 ("top-up"), so running it after the merge picks up the hours the old pipeline wrote meanwhile.
 
-    python -m pipelines.migrate_iceberg            # copy / top up everything
-    python -m pipelines.migrate_iceberg --check    # only compare row counts
+    python -m pipelines.migrate_delta            # copy / top up everything
+    python -m pipelines.migrate_delta --check    # only compare row counts
 """
 
 from __future__ import annotations
@@ -72,7 +72,7 @@ def _new_group(store, ledger, fs, kind, name, key):
         name=R.PROMOTIONS_FG, version=R.PROMOTIONS_VERSION, primary_key=key,
         description="Every Model Registry promotion decision: candidate vs production on the "
                     "same validation window (kept or replaced).",
-        online_enabled=False, time_travel_format="ICEBERG", stream=False, statistics_config=False)
+        online_enabled=False, time_travel_format="DELTA", stream=False, statistics_config=False)
 
 
 def _new_version(kind, name):
