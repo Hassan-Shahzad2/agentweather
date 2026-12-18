@@ -24,7 +24,7 @@ Forecasting System*), where it is met, and its status. Updated at the end of eac
 
 | Requirement | Where | Status |
 |---|---|---|
-| Runs every hour | `.github/workflows/feature_pipeline.yml` | 🟡 GitHub runs it only ~2×/day; an outside hourly trigger is being set up (`docs/feature_store.md`) |
+| Runs every hour | `.github/workflows/feature_pipeline.yml` | ✅ cron-job.org starts it every hour at :05; GitHub's own schedule is the backup (`docs/feature_store.md`) |
 | 1. Fetch weather and pollutant data | `src/ingestion/` | ✅ |
 | 2. Fuse and time-align to one record per timestamp | `src/features/fusion.py`: sources kept as separate features | ✅ |
 | 3. Impute with a documented strategy | `src/features/imputation.py`, `docs/imputation.md`, past-only, every filled value flagged | ✅ |
@@ -75,7 +75,7 @@ Forecasting System*), where it is met, and its status. Updated at the end of eac
 
 | Requirement | Where | Status |
 |---|---|---|
-| Feature script every hour (GitHub Actions) | `feature_pipeline.yml` | 🟡 see §3 |
+| Feature script every hour (GitHub Actions) | `feature_pipeline.yml` | ✅ see §3 |
 | Training every day, and on drift | `train.yml`: daily schedule + dispatch from the Drift Agent | ✅ |
 
 ## §8 Guidelines
@@ -101,7 +101,7 @@ Forecasting System*), where it is met, and its status. Updated at the end of eac
 | Report: imputation | `docs/imputation.md` | ✅ material ready |
 | Report: model choices | `docs/model_choices.md` | ✅ material ready |
 | Report: issues and fixes | `docs/ISSUES.md` | ✅ kept up to date |
-| Report: agent performance (alert quality, drift detection, LLM failures) | `docs/REPORT.md` §6; measured by `pipelines/agent_report.py` (agent-report button) | 🟡 method ready, numbers after a few weeks of runs |
+| Report: agent performance (alert quality, drift detection, LLM failures) | `docs/REPORT.md` §6; measured by `pipelines/agent_report.py` (agent-report button) | ✅ measured 11–18 Dec 2026 (alert precision 100 %, recall 86 %; 0 drift false alarms; LLM fallbacks); refresh before submission |
 
 ## Beyond the brief
 

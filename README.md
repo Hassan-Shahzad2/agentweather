@@ -11,11 +11,11 @@ weather report, and watches for data and model drift. Every agent decision is lo
 [![feature-pipeline](https://github.com/Hassan-Shahzad2/agentweather/actions/workflows/feature_pipeline.yml/badge.svg)](https://github.com/Hassan-Shahzad2/agentweather/actions/workflows/feature_pipeline.yml)
 [![train](https://github.com/Hassan-Shahzad2/agentweather/actions/workflows/train.yml/badge.svg)](https://github.com/Hassan-Shahzad2/agentweather/actions/workflows/train.yml)
 
-> **Status:** Phases 0-5 are complete: setup, ingestion, the hourly Feature Store pipeline, the
-> 4-year backfill, the EDA, and training (six model families, SHAP, Model Registry, daily
-> training). Phases 6-8 (the four agents, drift detection, full automation) and Phase 9 (the
-> dashboard) are in review. The brief is tracked line by line in
-> [`docs/requirements_checklist.md`](docs/requirements_checklist.md).
+> **Status:** all phases are built and running: setup, ingestion, the hourly Feature Store
+> pipeline, the 4-year backfill, the EDA, training (six model families, SHAP, Model Registry,
+> daily training), the four agents, drift detection, full automation and the dashboard. Every
+> production model beats the naive baseline ([report §5](docs/REPORT.md)). The brief is tracked
+> line by line in [`docs/requirements_checklist.md`](docs/requirements_checklist.md).
 >
 > **Live dashboard: [agentweather-m-hassan.streamlit.app](https://agentweather-m-hassan.streamlit.app/)** ([how it works](docs/dashboard.md)).
 
@@ -62,12 +62,12 @@ Model Registry), LangGraph, OpenAI and Groq LLM APIs, GitHub Actions, Streamlit,
 ```
 agentweather/
 ├── config/          settings.yaml (city, hosts, station, model names)
-├── .github/       GitHub Actions workflows (hourly features, backfill)
+├── .github/       GitHub Actions workflows (hourly features + agents, training, backfill, CI)
 ├── docs/            data sources, issues log, report
 ├── notebooks/       exploration and EDA (00_api_exploration, 01_eda)
 ├── app/             Streamlit dashboard (pages in app/sections/)
 ├── reports/         EDA and model reports: figures, tables, SHAP (read by the dashboard)
-├── pipelines/     runnable pipelines (feature_pipeline.py, backfill.py)
+├── pipelines/     runnable pipelines (features, backfill, training, agents, reports)
 ├── scripts/         helper scripts (secret check)
 ├── tests/         unit tests (pytest), no internet or keys needed
 ├── src/
