@@ -3,9 +3,10 @@
 Agentic multi-metric weather and air-quality forecasting for **Lahore, Pakistan**.
 10Pearls SHINE Internship, Cohort 10 · Muhammad Hassan Shahzad
 
-> Draft. Sections 1–5, 7 and 8 are complete. Section 6 (agent performance) is filled from the live
-> logs with the **agent-report** workflow once the agents have run for a few weeks
-> (see "How to update section 6").
+> Covers everything the brief asks for: data sources (§2), imputation (§3), model choices and
+> results, including proof that every model beats the naive baseline (§5), agent performance
+> with alert quality, drift detection and LLM call failures (§6), and issues and fixes (§7).
+> Live dashboard: https://agentweather-m-hassan.streamlit.app/
 
 ## 1. Introduction
 

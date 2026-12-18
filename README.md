@@ -19,6 +19,15 @@ weather report, and watches for data and model drift. Every agent decision is lo
 >
 > **Live dashboard: [agentweather-m-hassan.streamlit.app](https://agentweather-m-hassan.streamlit.app/)** ([how it works](docs/dashboard.md)).
 
+## Submission at a glance
+
+| The brief asks for | Where it is |
+|---|---|
+| End-to-end automated forecasting system with a working agentic layer | this repository: hourly feature pipeline + 4 LangGraph agents, daily training, drift-triggered retraining, all on GitHub Actions ([Actions tab](https://github.com/Hassan-Shahzad2/agentweather/actions)) |
+| Deployed, publicly accessible dashboard | **https://agentweather-m-hassan.streamlit.app/** |
+| Report: data sources, imputation, model choices, issues and fixes, agent performance (alert quality, drift detection, LLM call failures) | **[docs/REPORT.md](docs/REPORT.md)** (§2, §3, §5, §7, §6) |
+| Every requirement of the brief, line by line | [docs/requirements_checklist.md](docs/requirements_checklist.md) |
+
 ## Architecture
 
 1. **Feature pipeline** (hourly, GitHub Actions): fetches weather and pollution data, fuses and
@@ -148,7 +157,7 @@ Before every commit, check that no key has leaked into a project file:
 - [Drift detection](docs/drift.md)
 - [Dashboard](docs/dashboard.md)
 - [Requirements checklist](docs/requirements_checklist.md)
-- **[Final report (draft)](docs/REPORT.md)**
+- **[Final report](docs/REPORT.md)**
 - [Issues and fixes](docs/ISSUES.md)
 
 ## License
