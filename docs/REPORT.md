@@ -114,12 +114,6 @@ at +24 h.
 
 Each cell is RMSE / MAE / R² (lower RMSE and MAE are better).
 
-['naive', 'climatology', 'sarimax', 'ridge', 'gbm', 'lstm']
-Length: 6, dtype: str <ArrowStringArray>
-[       'aqi_us',        'temp_c',     'precip_mm', 'rain_occurred',
-  'humidity_pct',      'uv_index', 'wind_speed_ms',      'wind_dir']
-Length: 8, dtype: str
-
 #### Validation (Sep 2025 – Feb 2026): RMSE / MAE / R²
 
 | Metric | naive | climatology | sarimax | ridge | gbm | lstm |
@@ -186,6 +180,42 @@ dashboard shows the family and version behind every forecast). The registry keep
 is **at least 1 % better on the same recent window**, so production does not flip-flop on noise.
 Every decision is logged in the `model_promotions` feature group.
 
+### Do the models beat the naive baseline? Yes, every metric
+
+The promotion rule (`decide()` in `src/training/registry.py`) **refuses any model that does not
+beat naive**, so a production model can never be worse than "same as 24 hours ago". The check is
+repeated every day on the newest data.
+
+**Test months (Mar 2026 onwards, never used for choosing)**, error of the chosen model vs naive:
+
+| Metric | Score | Naive | Chosen model | Improvement |
+|---|---|---|---|---|
+| US AQI | RMSE | 30.25 | 23.54 | 22 % |
+| Temperature (°C) | RMSE | 2.25 | 2.11 | 6 % |
+| Precipitation (mm) | RMSE | 0.87 | 0.65 | 25 % |
+| Rain probability | Brier | 0.131 | 0.077 | 41 % |
+| Humidity (%) | RMSE | 10.70 | 9.78 | 9 % |
+| UV index | RMSE | 0.58 | 0.50 | 14 % |
+| Wind speed (m/s) | RMSE | 1.13 | 0.88 | 22 % |
+| Wind direction | circular MAE | 57.5° | 48.4° | 16 % |
+
+**Latest daily training (18 Dec 2026, newest validation window)**, production model vs naive:
+
+| Metric | Score | Naive | Production | Improvement |
+|---|---|---|---|---|
+| US AQI | RMSE | 30.81 | 24.10 | 22 % |
+| Temperature (°C) | RMSE | 1.727 | 1.542 | 11 % |
+| Precipitation (mm) | RMSE | 0.937 | 0.690 | 26 % |
+| Rain probability | Brier | 0.159 | 0.094 | 41 % |
+| Humidity (%) | RMSE | 8.33 | 7.27 | 13 % |
+| UV index | RMSE | 0.558 | 0.433 | 22 % |
+| Wind speed (m/s) | RMSE | 0.969 | 0.747 | 23 % |
+| Wind direction | circular MAE | 53.9° | 43.2° | 20 % |
+
+Model changes made by the daily training so far: temperature switched to the LSTM on 14 Dec 2026
+(1.5 % better), UV index to the LSTM on 17 Dec 2026 (1.6 % better); on the other days every
+production model was kept.
+
 **Explainability (SHAP).** AQI is driven by recent temperature, dew point and humidity (the
 winter inversion pattern) and the 24 h PM2.5 average; temperature by its current value and lags;
 UV and rain probability by the target's hour of day and the season (rain also by cloud cover).
@@ -208,13 +238,34 @@ Quality is measured by applying the **same rules to what was later observed**: f
 hour, a raised hazard confirmed by the observations is a hit, an unconfirmed one a false alarm,
 and an observed hazard that was not raised a miss.
 
-*Numbers: from `reports/agents/summary.md` (to be filled).*
+**Measured 11–18 Dec 2026** (36 agent runs, all successful; 11 weather reports; 24 issue hours
+whose outcome has been fully observed):
 
 | Hazard | Hits | False alarms | Misses |
 |---|---|---|---|
-| … | | | |
+| Unhealthy air quality (US AQI threshold) | 24 | 0 | 0 |
+| Rain | 0 | 0 | 4 |
 
-Precision: … · Recall: … · Examples of a good and a bad alert: …
+**Precision 100 %, recall 86 %.** Every alert raised was confirmed by the observations. Example of a
+good alert: the AQI warning issued on 11 Dec for AQI around 164 the next night, which was observed.
+The misses are all rain hours: light rain that the rain model rated below the alert threshold,
+which matches the known weakness of 24 h rain forecasts from local data (section 8).
+
+**Live forecast error at +24 h** (forecasts made by the agents and checked against what happened):
+
+| Metric | Forecasts checked | MAE |
+|---|---|---|
+| US AQI | 25 | 15.9 |
+| Temperature (°C) | 25 | 0.80 |
+| Precipitation (mm) | 25 | 0.048 |
+| Rain probability | 25 | 0.011 |
+| Humidity (%) | 25 | 3.13 |
+| UV index | 25 | 0.079 |
+| Wind speed (m/s) | 25 | 0.48 |
+| Wind direction | 17 | 22.9° |
+
+These live errors are lower than the test-set errors above, partly because the week was dry and
+calm; they will be updated as more forecasts mature.
 
 ### 6.2 Drift detection
 
@@ -226,8 +277,17 @@ Precision: … · Recall: … · Examples of a good and a bad alert: …
   (threshold 1.5, at least 72 checked forecasts).
 - **Action:** a GitHub issue (label `drift`) and a retraining run, at most once per 24 hours.
 
-*Numbers to fill: checks, drift events, false alarms, retrains started, and the error before and
-after each retraining.*
+**Measured 11–18 Dec 2026:**
+
+| Type | Checks | With a score | Drift found | Highest score | Threshold |
+|---|---|---|---|---|---|
+| Data drift | 264 | 264 | 0 | 2.24 | 2.5 |
+| Model drift | 264 | 0 | 0 | – | 1.5 |
+
+No false drift alarms and no drift-triggered retrains in this period; the highest data-drift score
+(2.24) stayed below the threshold. Model drift needs at least 72 checked +24 h forecasts in the
+last 7 days, which the agents had not yet collected, so it reported "not enough data" rather than
+guessing. Model updates in this period came from the daily training (section 5).
 
 ### 6.3 LLM call failures
 
@@ -235,14 +295,22 @@ Order of providers: OpenAI `gpt-4o-mini` → Groq `openai/gpt-oss-20b` → a fix
 report and alert advice are always written. Each call has a 30 s timeout and 3 attempts with
 backoff.
 
-*Numbers to fill: total calls, failure rate, causes, latency, and how often each fallback was
-used.* In the first test runs (11 Dec 2026), OpenAI failed three times on the weather report and
-Groq wrote it; the cause is now printed in the run log.
+**Measured 11–18 Dec 2026:**
+
+| Agent | Runs | Attempts | Failed attempts | Answered by | Template used | Median latency |
+|---|---|---|---|---|---|---|
+| Alert | 40 | 40 | 0 | OpenAI 40 | 0 | 2.8 s |
+| Weather report | 11 | 20 | 9 | OpenAI 8, Groq 3 | 0 | 4.3 s |
+
+The alert advice never failed. The weather report is longer and stricter (no digits allowed, a
+fixed structure), so 9 of 20 attempts were rejected or failed; the retries and the Groq fallback
+still produced every report, and the fixed template was **never** needed. In the first test runs
+(11 Dec 2026) OpenAI returned the report in the wrong JSON shape; the parser was fixed the same day (see ISSUES.md).
 
 ### How to update section 6
 
 GitHub → Actions → **agent-report** → Run workflow. When it finishes, download the
-`agent-report` artifact and paste the tables from `summary.md` above.
+`agent-report` artifact (the same tables are also printed in the run log) and update the tables above.
 
 ## 7. Issues and fixes
 
@@ -254,7 +322,7 @@ The full log with dates is in [ISSUES.md](ISSUES.md). The most important ones:
 | Hopsworks Delta tables need a library that does not install on Windows | Hudi tables at first; later Delta again, with all writes on GitHub (see the compute-budget row) |
 | Hudi rejected a timestamp as the "newest row wins" key; second writes failed | integer second-based key; tables recreated as version 2 |
 | Upload channel to Hopsworks sometimes drops | automatic retries with backoff |
-| GitHub runs the hourly schedule late or skips runs | two time slots per hour, each run redoes the last 24 hours; an external hourly trigger (cron-job.org) is being added |
+| GitHub runs the hourly schedule late or skips runs | two time slots per hour, each run redoes the last 24 hours; an external hourly trigger (cron-job.org, every hour at :05) starts the run, with GitHub's schedule as a backup |
 | 4-year backfill: OpenWeather history timed out; a failed write left a hole | 30-day download pieces; a batch counts as done only when features and targets are both saved |
 | A source error in Dec 2022 (near-zero PM2.5 in smog season) | detected in the EDA and excluded from training |
 | SARIMAX crashed on GitHub's machine | fallback to a simpler seasonal model |
