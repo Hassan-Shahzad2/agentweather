@@ -331,6 +331,7 @@ The full log with dates is in [ISSUES.md](ISSUES.md). The most important ones:
 | Heat index formula gave 131 °C outside its range | capped at 60 °C, the end of the NOAA chart |
 | Model drift found no matching hours on pandas 3 | time conversion that works for every time unit |
 | Hopsworks free compute budget at 80 % after two weeks: every Hudi write started a paid Spark job (about 9 per hourly run) | hourly trigger paused; all tables moved to Delta, written directly by the client (no job), append-only with newest-row-wins reads; data copied by `pipelines/migrate_delta.py` (Iceberg was tried first but still used the paid job from GitHub) |
+| Delta tables got slower every hour (runs 5 → 60 min in 6 days): delta-rs writes no log checkpoints, so every open replayed the whole log | daily upkeep job: checkpoint, compact, prune, vacuum (no paid job); Hopsworks client pinned to the backend's 5.2 |
 
 ## 8. Limitations and future work
 

@@ -155,8 +155,15 @@ GitHub Actions: Actions tab -> feature-pipeline -> "Run workflow" runs it by han
 
 ## Things to watch
 
-- Each insert starts a Hopsworks job; the first one also creates the feature group, which takes
-  a few minutes. Job status: Hopsworks UI -> Jobs.
+- Inserts into the DELTA groups start no Hopsworks job (written directly by delta-rs). The
+  first insert creates the feature group, which takes a few minutes.
+- **Delta upkeep (daily, `pipelines/maintain_store.py`, workflow `maintain-store`):** delta-rs
+  writes no log checkpoints, so every open replays the whole commit log and each hourly write
+  made the next open slower (a run took 5 min on 13 Dec, 35-60 min by 19 Dec, and the agents
+  job began hitting its 30-minute limit). The upkeep writes a checkpoint, compacts the small
+  files, prunes the covered log entries and vacuums unreferenced files (one week kept). It runs
+  on GitHub's machine and starts no paid job. First run (19 Dec): every table went to 1-2
+  files.
 - The schema is fixed (`feature_columns()`), so a source being down never changes the columns.
   Adding a feature later means a new feature group version (`weather_features` v2).
 - After 24 hours of hourly runs, compare real usage with the free-tier limits in
@@ -166,7 +173,7 @@ GitHub Actions: Actions tab -> feature-pipeline -> "Run workflow" runs it by han
   only about twice a day, so the workflow now has two slots (minutes 17 and 47). Nothing
   re-fetchable is lost (each run redoes 24 hours), but live snapshots (OpenWeather current,
   AQICN) are only captured when a run happens.
-- Optional exact schedule: an outside scheduler (for example cron-job.org, free) can call
+- Exact schedule (in use): an outside scheduler, cron-job.org (free, every hour at :05), calls
   GitHub's "workflow_dispatch" API every hour:
   `POST https://api.github.com/repos/<owner>/agentweather/actions/workflows/feature_pipeline.yml/dispatches`
   with body `{"ref":"main"}` and a fine-grained token limited to this repository with only
