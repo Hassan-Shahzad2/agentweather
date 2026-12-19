@@ -27,9 +27,10 @@ def test_every_written_table_is_maintained():
 def test_upkeep_order_and_safe_retention():
     fg = FakeFG()
     out = m.maintain(fg, report_only=False)
-    # compact first, then checkpoint before the log is pruned, vacuum last with a week kept
-    assert fg.calls == ["optimize", "checkpoint", "cleanup", ("vacuum", 168)]
-    assert out["files_before"] is None and "seconds" in out
+    # checkpoint first (stops the log replay), compact, checkpoint again before the log is
+    # pruned, vacuum last with a week kept
+    assert fg.calls == ["checkpoint", "optimize", "checkpoint", "cleanup", ("vacuum", 168)]
+    assert out["files_after"] is None and "seconds" in out
 
 
 def test_report_only_changes_nothing():

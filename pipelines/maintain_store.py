@@ -1,9 +1,10 @@
 """Delta table upkeep: compact small files, checkpoint the log, remove unreferenced files.
 
-Every hourly write appends one small file to each Delta table, and every read opens all of
-them, so without upkeep each run gets slower (5 min on 13 Dec, about 40 min by 19 Dec).
-This compacts each table into a few large files, writes a checkpoint so readers stop
-replaying the whole commit log, and vacuums files no longer referenced.
+Every hourly write adds a commit to each Delta table's log, and delta-rs (the client that
+writes them) never writes a checkpoint, so every open replays the whole log. Each open got
+slower with every commit (runs took 5 min on 13 Dec, 35-60 min by 19 Dec). This writes a
+checkpoint, compacts the small files, prunes the covered log entries and vacuums files no
+longer referenced.
 
 All of it runs in this Python process with delta-rs, so it starts no paid Hopsworks job.
 
@@ -41,15 +42,17 @@ def file_count(fg) -> int | None:
 
 
 def maintain(fg, report_only: bool) -> dict:
-    before = file_count(fg)
+    """Checkpoint first: without one, every open replays the whole commit log, which is
+    what made each open take minutes. Then compact, checkpoint the result, prune, vacuum."""
     if report_only:
-        return {"files_before": before}
+        return {"files": file_count(fg)}
     t0 = time.time()
+    fg.delta_checkpoint()
     fg.delta_optimize()
     fg.delta_checkpoint()
     fg.delta_cleanup_metadata()
     fg.delta_vacuum(retention_hours=VACUUM_RETENTION_HOURS)
-    return {"files_before": before, "files_after": file_count(fg), "seconds": round(time.time() - t0, 1)}
+    return {"files_after": file_count(fg), "seconds": round(time.time() - t0, 1)}
 
 
 def main(argv=None) -> int:

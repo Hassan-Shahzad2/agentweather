@@ -8,7 +8,7 @@ python-dotenv
 pyyaml
 pandas
 ipykernel
-hopsworks[python]
+hopsworks[python]>=5.2.3,<5.3   # match the Hopsworks backend (5.2); 5.3 clients warn they may not be compatible
 pyarrow
 numpy
 pytest
