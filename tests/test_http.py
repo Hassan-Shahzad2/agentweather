@@ -32,3 +32,22 @@ def test_gives_up_without_showing_the_key(monkeypatch):
     with pytest.raises(RuntimeError) as e:
         http.get_json("https://x", {"appid": "SECRET123", "lat": 1}, sleep=lambda s: None)
     assert "SECRET123" not in str(e.value) and "HTTP 401" in str(e.value)
+
+
+def test_daily_limit_stops_at_once(monkeypatch):
+    class Limit(FakeResponse):
+        def __init__(self):
+            super().__init__(429)
+            self.text = '{"error":true,"reason":"Daily API request limit exceeded."}'
+
+    calls = []
+    monkeypatch.setattr(http.requests, "get", lambda *a, **k: calls.append(1) or Limit())
+    with pytest.raises(http.DailyLimitError):
+        http.get_json("https://x", {}, sleep=lambda s: None)
+    assert len(calls) == 1                      # no pointless retries
+
+
+def test_ordinary_429_is_still_retried(monkeypatch):
+    replies = [FakeResponse(429), FakeResponse(200, {"ok": 1})]
+    monkeypatch.setattr(http.requests, "get", lambda *a, **k: replies.pop(0))
+    assert http.get_json("https://x", {}, sleep=lambda s: None) == {"ok": 1}

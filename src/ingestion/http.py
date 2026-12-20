@@ -16,6 +16,14 @@ SECRET_PARAMS = {"appid", "token", "apikey", "api_key", "key"}
 RETRY_STATUS = {429, 500, 502, 503, 504}
 
 
+class DailyLimitError(RuntimeError):
+    """The API's daily request quota is used up; retrying today will not help.
+
+    Open-Meteo counts its free quota per IP address, and GitHub's hosted runners share IPs
+    with many other users, so the quota can be gone before our first call of the day.
+    """
+
+
 def _safe(params: dict | None) -> dict:
     return {k: ("***" if k.lower() in SECRET_PARAMS else v) for k, v in (params or {}).items()}
 
@@ -38,6 +46,8 @@ def get_json(url: str, params: dict | None = None, *, timeout: float = 30,
             if r.status_code == 200:
                 return r.json()
             last_error = f"HTTP {r.status_code}: {r.text[:200]}"
+            if r.status_code == 429 and "daily" in r.text.lower():
+                raise DailyLimitError(f"GET {url}: daily request limit reached ({last_error})")
             if r.status_code not in RETRY_STATUS:
                 break  # 400/401/404: trying again will not help
             retry_after = r.headers.get("Retry-After", "")

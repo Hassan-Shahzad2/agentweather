@@ -71,6 +71,21 @@ def test_failure_gives_exit_code_1(monkeypatch):
     assert fp.main([]) == 1
 
 
+def test_daily_limit_skips_cleanly_and_tells_the_agents_job(monkeypatch, tmp_path):
+    from src.ingestion.http import DailyLimitError
+
+    def limit(*a, **k):
+        raise DailyLimitError("Open-Meteo daily request limit reached")
+    s = MemoryStore()
+    monkeypatch.setattr(fp, "fetch_raw", limit)
+    monkeypatch.setattr(fp, "HopsworksStore", lambda **k: s)
+    out = tmp_path / "gh_output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    assert fp.main([]) == 0                               # green run, nothing lost
+    assert out.read_text() == "skipped=true\n"
+    assert s.features.empty if hasattr(s.features, "empty") else not s.features
+
+
 def test_start_after_end_is_rejected():
     with pytest.raises(ValueError):
         fp.run(MemoryStore(), start=NOW, end=NOW - pd.Timedelta(hours=2))

@@ -24,6 +24,8 @@ jobs:
   features:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      skipped: ${{ steps.pipeline.outputs.skipped }}   # "true" when Open-Meteo's daily limit was hit
     steps:
       - uses: actions/checkout@v5
 
@@ -39,6 +41,7 @@ jobs:
         run: python -m pytest -q
 
       - name: Run feature pipeline
+        id: pipeline
         env:
           HOPSWORKS_API_KEY: ${{ secrets.HOPSWORKS_API_KEY }}
           OPENWEATHER_API_KEY: ${{ secrets.OPENWEATHER_API_KEY }}
@@ -47,6 +50,7 @@ jobs:
 
   agents:
     needs: features          # forecast from the features this run just wrote
+    if: needs.features.outputs.skipped != 'true'   # no new features: nothing new to forecast
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

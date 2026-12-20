@@ -15,6 +15,7 @@ Exit code 0 = success, 1 = failure (GitHub Actions then marks the run red).
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import time
 from dataclasses import dataclass
@@ -28,6 +29,7 @@ from src.features.imputation import TARGETS, imputation_report
 from src.features.store import (HopsworksStore, Store, city_name, from_raw_long, merge_raw,
                                 new_raw_rows, to_feature_rows, to_raw_long)
 from src.features.targets import COLUMNS as TARGET_ROW_COLUMNS
+from src.ingestion.http import DailyLimitError
 from src.features.targets import HORIZON_HOURS, check_targets, make_targets
 from src.ingestion import open_meteo
 
@@ -165,6 +167,14 @@ def run(store: Store, start=None, end=None, keyed: bool = True, dry_run: bool = 
     return r.features
 
 
+def _github_output(name: str, value: str) -> None:
+    """Tell later GitHub Actions jobs about this run (no-op outside GitHub Actions)."""
+    path = os.environ.get("GITHUB_OUTPUT")
+    if path:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(f"{name}={value}\n")
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description="AgentWeather hourly feature pipeline")
     p.add_argument("--start", help="first hour to process (UTC), e.g. 2026-12-01")
@@ -175,6 +185,12 @@ def main(argv=None) -> int:
     a = p.parse_args(argv)
     try:
         run(HopsworksStore(wait=a.wait), a.start, a.end, keyed=not a.no_keys, dry_run=a.dry_run)
+    except DailyLimitError as e:
+        # Not our usage: the quota is per IP and GitHub runners share IPs. Nothing is lost,
+        # because the next run re-fetches the last 24 hours. Skip quietly instead of failing.
+        print(f"[skip] {e}. Nothing written; the next run redoes the last 24 hours.")
+        _github_output("skipped", "true")
+        return 0
     except Exception as e:  # noqa: BLE001 - any failure must turn the GitHub Actions run red
         print(f"FAILED: {type(e).__name__}: {e}", file=sys.stderr)
         return 1
