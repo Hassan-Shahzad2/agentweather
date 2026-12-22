@@ -163,7 +163,11 @@ GitHub Actions: Actions tab -> feature-pipeline -> "Run workflow" runs it by han
   job began hitting its 30-minute limit). The upkeep writes a checkpoint, compacts the small
   files, prunes the covered log entries and vacuums unreferenced files (one week kept). It runs
   on GitHub's machine and starts no paid job. First run (19 Dec): every table went to 1-2
-  files.
+  files. Writes still slowed down again (13 min each by 22 Dec): Delta keeps old log entries
+  for 30 days by default, so the prune removed nothing and every write still listed the whole
+  log over HDFS. The upkeep now also sets `delta.logRetentionDuration` to 2 days on every
+  table (22 Dec): the feature write went from 796 s to 269 s and a whole hourly run from
+  about 65 to 22 minutes.
 - The schema is fixed (`feature_columns()`), so a source being down never changes the columns.
   Adding a feature later means a new feature group version (`weather_features` v2).
 - After 24 hours of hourly runs, compare real usage with the free-tier limits in

@@ -8,8 +8,6 @@ on:
   schedule:
     - cron: "23 0 * * *"    # daily, 05:23 Lahore
   workflow_dispatch:
-  push:
-    branches: [fix-delta-log-retention]   # temporary: test run from the fix branch
 
 permissions:
   contents: read
@@ -21,7 +19,7 @@ concurrency:
 jobs:
   maintain:
     runs-on: ubuntu-latest
-    timeout-minutes: 240   # the first run after a long gap can take hours; later runs take minutes
+    timeout-minutes: 120   # usually 30-50 min for all tables
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6

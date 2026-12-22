@@ -332,6 +332,7 @@ The full log with dates is in [ISSUES.md](ISSUES.md). The most important ones:
 | Model drift found no matching hours on pandas 3 | time conversion that works for every time unit |
 | Hopsworks free compute budget at 80 % after two weeks: every Hudi write started a paid Spark job (about 9 per hourly run) | hourly trigger paused; all tables moved to Delta, written directly by the client (no job), append-only with newest-row-wins reads; data copied by `pipelines/migrate_delta.py` (Iceberg was tried first but still used the paid job from GitHub) |
 | Delta tables got slower every hour (runs 5 → 60 min in 6 days): delta-rs writes no log checkpoints, so every open replayed the whole log | daily upkeep job: checkpoint, compact, prune, vacuum (no paid job); Hopsworks client pinned to the backend's 5.2 |
+| Writes slowed again a few days later (one feature write 13 min): Delta keeps commit-log entries for 30 days by default, so pruning removed nothing | log retention set to 2 days on every table: feature write 796 s → 269 s, hourly run about 65 → 22 min |
 | Open-Meteo's daily limit (counted per IP, and GitHub runners share IPs) sometimes failed a run | a daily-limit 429 now skips that run cleanly; the next run re-fetches the last 24 hours |
 
 ## 8. Limitations and future work
