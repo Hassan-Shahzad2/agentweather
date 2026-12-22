@@ -21,7 +21,7 @@ concurrency:
 jobs:
   maintain:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 240   # the first run after a long gap can take hours; later runs take minutes
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -33,8 +33,8 @@ jobs:
       - name: Compact, checkpoint and vacuum
         env:
           HOPSWORKS_API_KEY: ${{ secrets.HOPSWORKS_API_KEY }}
-        run: python -m pipelines.maintain_store
+        run: python -u -m pipelines.maintain_store
       - name: Check no Hopsworks job was started
         env:
           HOPSWORKS_API_KEY: ${{ secrets.HOPSWORKS_API_KEY }}
-        run: python -m scripts.list_hopsworks_jobs --since-minutes 60
+        run: python -m scripts.list_hopsworks_jobs --since-minutes 300

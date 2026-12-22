@@ -66,18 +66,26 @@ def shorten_log_retention(fg, open_table=delta_table) -> bool:
     return True
 
 
+def _timed(label, fn):
+    """Run one upkeep step and print how long it took (each step is a Delta commit over HDFS)."""
+    t0 = time.time()
+    out = fn()
+    print(f"    {label}: {time.time() - t0:.0f} s", flush=True)
+    return out
+
+
 def maintain(fg, report_only: bool, open_table=delta_table) -> dict:
     """Checkpoint first: without one, every open replays the whole commit log, which is
     what made each open take minutes. Then compact, checkpoint the result, prune, vacuum."""
     if report_only:
         return {"files": file_count(fg)}
     t0 = time.time()
-    retention_changed = shorten_log_retention(fg, open_table)
-    fg.delta_checkpoint()
-    fg.delta_optimize()
-    fg.delta_checkpoint()
-    fg.delta_cleanup_metadata()
-    fg.delta_vacuum(retention_hours=VACUUM_RETENTION_HOURS)
+    retention_changed = _timed("set log retention", lambda: shorten_log_retention(fg, open_table))
+    _timed("checkpoint", fg.delta_checkpoint)
+    _timed("optimize", fg.delta_optimize)
+    _timed("checkpoint", fg.delta_checkpoint)
+    _timed("cleanup log", fg.delta_cleanup_metadata)
+    _timed("vacuum", lambda: fg.delta_vacuum(retention_hours=VACUUM_RETENTION_HOURS))
     return {"files_after": file_count(fg), "retention_changed": retention_changed,
             "seconds": round(time.time() - t0, 1)}
 
