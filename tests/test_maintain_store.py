@@ -18,6 +18,19 @@ class FakeFG:
         self.calls.append(("vacuum", retention_hours))
 
 
+class FakeTable:
+    def __init__(self, conf):
+        self.conf, self.set = conf, []
+        self.alter = self
+
+    def metadata(self):
+        return type("M", (), {"configuration": self.conf})()
+
+    def set_table_properties(self, props, raise_if_not_exists=True):
+        self.set.append(props)
+        self.conf = {**self.conf, **props}
+
+
 def test_every_written_table_is_maintained():
     names = {n for n, _ in m.tables()}
     assert {"raw_observations", "weather_features", "weather_targets", "model_promotions",
@@ -25,12 +38,19 @@ def test_every_written_table_is_maintained():
 
 
 def test_upkeep_order_and_safe_retention():
-    fg = FakeFG()
-    out = m.maintain(fg, report_only=False)
+    fg, table = FakeFG(), FakeTable({})
+    out = m.maintain(fg, report_only=False, open_table=lambda f: table)
     # checkpoint first (stops the log replay), compact, checkpoint again before the log is
     # pruned, vacuum last with a week kept
     assert fg.calls == ["checkpoint", "optimize", "checkpoint", "cleanup", ("vacuum", 168)]
     assert out["files_after"] is None and "seconds" in out
+    assert table.set == [{"delta.logRetentionDuration": "interval 2 days"}] and out["retention_changed"]
+
+
+def test_log_retention_is_only_set_once():
+    table = FakeTable({"delta.logRetentionDuration": "interval 2 days"})
+    assert m.shorten_log_retention(object(), open_table=lambda f: table) is False
+    assert table.set == []
 
 
 def test_report_only_changes_nothing():

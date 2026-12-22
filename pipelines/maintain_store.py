@@ -22,6 +22,11 @@ from src.features import store
 from src.training import registry
 
 VACUUM_RETENTION_HOURS = 168  # Delta's own default: keep a week of old files for readers in flight
+# How long commit-log entries are kept once a checkpoint covers them. Delta's default is 30
+# days, but every write lists the whole log directory over HDFS, so with ~30 commits a day
+# per table each write got slower (2 min on 14 Dec, 13 min by 22 Dec). Two days is plenty:
+# a checkpoint is written every day, and nothing here needs older time travel.
+LOG_RETENTION = "interval 2 days"
 
 
 def tables() -> list[tuple[str, int]]:
@@ -41,18 +46,40 @@ def file_count(fg) -> int | None:
         return None
 
 
-def maintain(fg, report_only: bool) -> dict:
+def delta_table(fg):
+    """The delta-rs table behind a feature group, opened the same way hsfs opens it."""
+    from deltalake import DeltaTable
+    from hsfs.core.feature_group_engine import FeatureGroupEngine
+
+    engine = FeatureGroupEngine._delta_engine_for(fg)
+    return DeltaTable(engine._get_delta_rs_location(),
+                      storage_options=engine._get_delta_rs_storage_options())
+
+
+def shorten_log_retention(fg, open_table=delta_table) -> bool:
+    """Set delta.logRetentionDuration to LOG_RETENTION; True if it had to be changed."""
+    table = open_table(fg)
+    if table.metadata().configuration.get("delta.logRetentionDuration") == LOG_RETENTION:
+        return False
+    table.alter.set_table_properties({"delta.logRetentionDuration": LOG_RETENTION},
+                                     raise_if_not_exists=False)
+    return True
+
+
+def maintain(fg, report_only: bool, open_table=delta_table) -> dict:
     """Checkpoint first: without one, every open replays the whole commit log, which is
     what made each open take minutes. Then compact, checkpoint the result, prune, vacuum."""
     if report_only:
         return {"files": file_count(fg)}
     t0 = time.time()
+    retention_changed = shorten_log_retention(fg, open_table)
     fg.delta_checkpoint()
     fg.delta_optimize()
     fg.delta_checkpoint()
     fg.delta_cleanup_metadata()
     fg.delta_vacuum(retention_hours=VACUUM_RETENTION_HOURS)
-    return {"files_after": file_count(fg), "seconds": round(time.time() - t0, 1)}
+    return {"files_after": file_count(fg), "retention_changed": retention_changed,
+            "seconds": round(time.time() - t0, 1)}
 
 
 def main(argv=None) -> int:
