@@ -54,6 +54,8 @@ so PSI calls normal weather "drift". The PSI values are still logged in the `det
 When any check crosses its threshold (`src/monitoring/actions.py`):
 
 1. **Alert the team:** a GitHub issue labelled `drift` with the scores (GitHub emails the owner).
+   While an issue with the same title is open, no new one is opened ("team already alerted");
+   closing the issue re-arms the alert.
 2. **Start training:** `workflow_dispatch` of `train.yml`. Events from the default `GITHUB_TOKEN`
    don't start workflows, except `workflow_dispatch` and `repository_dispatch`, so this works
    from inside Actions. The workflow needs `actions: write` and `issues: write`.

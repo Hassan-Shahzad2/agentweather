@@ -73,8 +73,18 @@ def test_matured_errors_work_with_any_time_unit():
 
 
 class FakeSession:
-    def __init__(self):
-        self.posts = []
+    def __init__(self, open_issues=None):
+        self.posts, self.open_issues = [], open_issues or []
+
+    def get(self, url, params=None, timeout=None):
+        issues = self.open_issues
+
+        class R:
+            status_code = 200
+
+            def json(self):
+                return issues
+        return R()
 
     def post(self, url, json=None, timeout=None):
         self.posts.append(url)
@@ -99,3 +109,15 @@ def test_drift_action_alerts_team_retrains_once_then_cools_down():
     assert "retraining started" in later
     assert actions.act(events, log, "r", 0, dry_run=True).startswith("dry run")
     assert actions.act([], log, "r", 0) == "none"
+
+
+def test_no_second_issue_while_the_same_drift_issue_is_open():
+    events = [{"metric": "aqi_us", "drift_type": "model", "score": 1.7, "threshold": 1.5, "n": 130}]
+    title, _ = actions.issue_text(events, "x")
+    s = FakeSession(open_issues=[{"number": 1, "title": title}])
+    done = actions.act(events, pd.DataFrame(), "run1", 1000, github=lambda: (s, "o/r"))
+    assert "already alerted (issue #1" in done
+    assert not any(u.endswith("/issues") for u in s.posts)            # no new issue
+    assert "retraining started" in done                               # retraining still runs
+    other = FakeSession(open_issues=[{"number": 1, "title": "Drift detected: temp_c (data)"}])
+    assert "issue #7" in actions.act(events, pd.DataFrame(), "r", 1000, github=lambda: (other, "o/r"))
