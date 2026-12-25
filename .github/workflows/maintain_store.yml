@@ -8,6 +8,8 @@ on:
   schedule:
     - cron: "23 0 * * *"    # daily, 05:23 Lahore
   workflow_dispatch:
+  push:
+    branches: [fix-delta-checkpoint-interval]   # temporary: test run from the fix branch
 
 permissions:
   contents: read
