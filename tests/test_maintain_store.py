@@ -44,13 +44,16 @@ def test_upkeep_order_and_safe_retention():
     # pruned, vacuum last with a week kept
     assert fg.calls == ["checkpoint", "optimize", "checkpoint", "cleanup", ("vacuum", 168)]
     assert out["files_after"] is None and "seconds" in out
-    assert table.set == [{"delta.logRetentionDuration": "interval 2 days"}] and out["retention_changed"]
+    assert table.set == [{"delta.logRetentionDuration": "interval 2 days",
+                          "delta.checkpointInterval": "10"}] and out["retention_changed"]
 
 
-def test_log_retention_is_only_set_once():
+def test_table_properties_are_only_set_when_missing():
     table = FakeTable({"delta.logRetentionDuration": "interval 2 days"})
-    assert m.shorten_log_retention(object(), open_table=lambda f: table) is False
-    assert table.set == []
+    assert m.set_table_properties(object(), open_table=lambda f: table) is True
+    assert table.set == [{"delta.checkpointInterval": "10"}]          # only the missing one
+    assert m.set_table_properties(object(), open_table=lambda f: table) is False
+    assert len(table.set) == 1
 
 
 def test_report_only_changes_nothing():

@@ -27,6 +27,15 @@ VACUUM_RETENTION_HOURS = 168  # Delta's own default: keep a week of old files fo
 # per table each write got slower (2 min on 14 Dec, 13 min by 22 Dec). Two days is plenty:
 # a checkpoint is written every day, and nothing here needs older time travel.
 LOG_RETENTION = "interval 2 days"
+# Commits between automatic checkpoints. Every write first replays all commits since the last
+# checkpoint, each one a slow read over HDFS. Delta's default is 100, which these tables never
+# reach in a day (about 30 commits), so until the daily upkeep every write replayed the whole
+# day: about 90 s per write after the upkeep, 270 s by the next morning, and the agents job
+# went over its 30-minute limit (25 Dec). delta-rs writes a checkpoint by itself after every
+# CHECKPOINT_INTERVAL-th commit, so the replay never grows past that many commits.
+CHECKPOINT_INTERVAL = "10"
+TABLE_PROPERTIES = {"delta.logRetentionDuration": LOG_RETENTION,
+                    "delta.checkpointInterval": CHECKPOINT_INTERVAL}
 
 
 def tables() -> list[tuple[str, int]]:
@@ -56,13 +65,14 @@ def delta_table(fg):
                       storage_options=engine._get_delta_rs_storage_options())
 
 
-def shorten_log_retention(fg, open_table=delta_table) -> bool:
-    """Set delta.logRetentionDuration to LOG_RETENTION; True if it had to be changed."""
+def set_table_properties(fg, open_table=delta_table) -> bool:
+    """Set TABLE_PROPERTIES (log retention, checkpoint interval); True if any had to change."""
     table = open_table(fg)
-    if table.metadata().configuration.get("delta.logRetentionDuration") == LOG_RETENTION:
+    current = table.metadata().configuration
+    missing = {k: v for k, v in TABLE_PROPERTIES.items() if current.get(k) != v}
+    if not missing:
         return False
-    table.alter.set_table_properties({"delta.logRetentionDuration": LOG_RETENTION},
-                                     raise_if_not_exists=False)
+    table.alter.set_table_properties(missing, raise_if_not_exists=False)
     return True
 
 
@@ -80,7 +90,7 @@ def maintain(fg, report_only: bool, open_table=delta_table) -> dict:
     if report_only:
         return {"files": file_count(fg)}
     t0 = time.time()
-    retention_changed = _timed("set log retention", lambda: shorten_log_retention(fg, open_table))
+    retention_changed = _timed("set table properties", lambda: set_table_properties(fg, open_table))
     _timed("checkpoint", fg.delta_checkpoint)
     _timed("optimize", fg.delta_optimize)
     _timed("checkpoint", fg.delta_checkpoint)

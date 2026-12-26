@@ -167,7 +167,9 @@ GitHub Actions: Actions tab -> feature-pipeline -> "Run workflow" runs it by han
   for 30 days by default, so the prune removed nothing and every write still listed the whole
   log over HDFS. The upkeep now also sets `delta.logRetentionDuration` to 2 days on every
   table (22 Dec): the feature write went from 796 s to 269 s and a whole hourly run from
-  about 65 to 22 minutes.
+  about 65 to 22 minutes. Writes still slowed down during each day (90 s after the upkeep, 800 s
+  the next morning) because delta-rs only checkpoints by itself every 100 commits; the upkeep
+  now also sets `delta.checkpointInterval` to 10 (25 Dec).
 - The schema is fixed (`feature_columns()`), so a source being down never changes the columns.
   Adding a feature later means a new feature group version (`weather_features` v2).
 - After 24 hours of hourly runs, compare real usage with the free-tier limits in
