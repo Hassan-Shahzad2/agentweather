@@ -3,7 +3,7 @@
 Every requirement of the project brief (*AgentWeather: Agentic Multi-Metric Weather & AQI
 Forecasting System*), where it is met, and its status. Updated at the end of each phase.
 
-✅ done · 🟡 partly done · ⏳ planned (phase in brackets)
+✅ done (every line below).
 
 ## §2 Metrics to predict
 
@@ -28,8 +28,8 @@ Forecasting System*), where it is met, and its status. Updated at the end of eac
 | 1. Fetch weather and pollutant data | `src/ingestion/` | ✅ |
 | 2. Fuse and time-align to one record per timestamp | `src/features/fusion.py`: sources kept as separate features | ✅ |
 | 3. Impute with a documented strategy | `src/features/imputation.py`, `docs/imputation.md`, past-only, every filled value flagged | ✅ |
-| 4. Time features and derived features (rate of change, rolling averages) | `src/features/engineering.py`: ~190 features | ✅ |
-| 5. Store features **and raw observations** in Hopsworks | `weather_features` v2, `raw_observations` v2 | ✅ |
+| 4. Time features and derived features (rate of change, rolling averages) | `src/features/engineering.py`: 222 features | ✅ |
+| 5. Store features **and raw observations** in Hopsworks | `weather_features` v4, `raw_observations` v4 (Delta tables) | ✅ |
 
 ## §4 Backfill
 
@@ -97,11 +97,11 @@ Forecasting System*), where it is met, and its status. Updated at the end of eac
 | ... "Agent Activity" panel with alerts | Alerts page (by audience) and Agent activity page (runs, LLM calls) | ✅ |
 | ... EDA and SHAP explanations | Insights page: EDA charts, model comparison, SHAP global and local | ✅ |
 | ... drift events and metrics, failed agent calls | Monitoring page (drift scores, forecast error, events) and the failure log on Agent activity | ✅ |
-| Report: sources | `docs/data_sources.md` | ✅ material ready |
-| Report: imputation | `docs/imputation.md` | ✅ material ready |
-| Report: model choices | `docs/model_choices.md` | ✅ material ready |
-| Report: issues and fixes | `docs/ISSUES.md` | ✅ kept up to date |
-| Report: agent performance (alert quality, drift detection, LLM failures) | `docs/REPORT.md` §6; measured by `pipelines/agent_report.py` (agent-report button) | ✅ measured 11–18 Dec 2026 (alert precision 100 %, recall 86 %; 0 drift false alarms; LLM fallbacks); refresh before submission |
+| Report: sources | `docs/REPORT.md` §2 (detail: `docs/data_sources.md`) | ✅ |
+| Report: imputation | `docs/REPORT.md` §3 (detail: `docs/imputation.md`) | ✅ |
+| Report: model choices | `docs/REPORT.md` §5 (detail: `docs/model_choices.md`) | ✅ |
+| Report: issues and fixes | `docs/REPORT.md` §7 (full log: `docs/ISSUES.md`) | ✅ |
+| Report: agent performance (alert quality, drift detection, LLM failures) | `docs/REPORT.md` §6; measured by `pipelines/agent_report.py` (agent-report button) | ✅ measured 11–27 Dec 2026: 302 agent runs, alert precision 100 %, recall 64 % (all misses rain), model drift caught for AQI and wind direction with 3 retrains, 310/310 alert LLM calls answered, template never needed |
 
 ## Beyond the brief
 

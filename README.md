@@ -45,10 +45,13 @@ weather report, and watches for data and model drift. Every agent decision is lo
 
 | Workflow | When | What it runs |
 |---|---|---|
-| `feature_pipeline.yml` | every hour (minutes 17 and 47) + button | ingestion and features, then the agent graph: Forecast → Alert → Drift → Weather Report (daily, or after a new alert) |
+| `feature_pipeline.yml` | every hour at :05 (started by cron-job.org), GitHub's own schedule at :17 and :47 as a backup, + button | ingestion and features, then the agent graph: Forecast → Alert → Drift → Weather Report (daily, or after a new alert) |
 | `train.yml` | daily 01:43 + Drift Agent + button | all model families, Model Registry update (replace only if better) |
+| `maintain_store.yml` | daily 00:23 + button | Delta table upkeep: table settings, checkpoint, compact, prune, vacuum (no paid Hopsworks job) |
+| `keep_dashboard_awake.yml` | every 6 hours + button | opens the public dashboard in a headless browser so Streamlit does not put it to sleep |
 | `ci.yml` | every push and pull request | lint (ruff) and unit tests |
-| `backfill.yml`, `eda.yml` | button | history backfill, EDA report |
+| `agent_report.yml` | button | agent performance tables for report §6 |
+| `backfill.yml`, `eda.yml`, `migrate_delta.yml` | button | history backfill, EDA report, one-off table migration |
 
 ## Data sources
 
@@ -63,22 +66,23 @@ Details, units, history depth and the reasons behind each choice: [`docs/data_so
 
 ## Tech stack
 
-Python, scikit-learn, TensorFlow or PyTorch, SARIMAX or Prophet, Hopsworks (Feature Store and
-Model Registry), LangGraph, OpenAI and Groq LLM APIs, GitHub Actions, Streamlit, SHAP, Git.
+Python, scikit-learn (Ridge, gradient boosting), PyTorch (LSTM), statsmodels SARIMAX, Hopsworks
+(Feature Store and Model Registry), LangGraph, OpenAI and Groq LLM APIs, OpenWeather, AQICN and
+Open-Meteo APIs, GitHub Actions, Streamlit Community Cloud, SHAP, Git.
 
 ## Project structure
 
 ```
 agentweather/
 ├── config/          settings.yaml (city, hosts, station, model names)
-├── .github/       GitHub Actions workflows (hourly features + agents, training, backfill, CI)
+├── .github/         GitHub Actions workflows (hourly features + agents, training, upkeep, CI)
 ├── docs/            data sources, issues log, report
 ├── notebooks/       exploration and EDA (00_api_exploration, 01_eda)
 ├── app/             Streamlit dashboard (pages in app/sections/)
 ├── reports/         EDA and model reports: figures, tables, SHAP (read by the dashboard)
-├── pipelines/     runnable pipelines (features, backfill, training, agents, reports)
-├── scripts/         helper scripts (secret check)
-├── tests/         unit tests (pytest), no internet or keys needed
+├── pipelines/       runnable pipelines (features, backfill, training, agents, upkeep, reports)
+├── scripts/         helper scripts (secret check, dashboard checks, keep-awake visit)
+├── tests/           unit tests (pytest), no internet or keys needed
 ├── src/
 │   ├── ingestion/   one client per data source
 │   ├── features/    fusion, imputation, feature engineering

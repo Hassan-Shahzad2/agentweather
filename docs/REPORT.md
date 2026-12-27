@@ -360,12 +360,14 @@ The full log with dates is in [ISSUES.md](ISSUES.md). The most important ones:
 
 - **One target source.** Open-Meteo is itself a model-based product, not a ground station; a
   Lahore ground station with an open API would make the targets more trustworthy.
-- **Rain** is rare and hard to predict 24 h ahead from local data only; numerical weather
-  forecasts as features would help most here.
+- **Rain** is rare and hard to predict 24 h ahead from local data only: the rain alert never
+  fired on the light-rain days of late December (§6.1). Numerical weather forecasts as features
+  would help most here.
 - **Temperature** barely beats persistence; adding forecast inputs from a weather model would
   be the next step.
-- **Free tiers:** GitHub's scheduler is not exact, Hopsworks free projects have limited compute,
-  and Streamlit apps sleep without visitors.
+- **Free tiers:** GitHub's scheduler is not exact (an external hourly trigger covers it),
+  Hopsworks free projects have limited compute (all writes now avoid paid jobs), and Streamlit
+  apps sleep without visitors (a visit every 6 hours keeps it awake).
 - **Alert thresholds** are fixed; a local health study could tune them for Lahore.
 
 ## Appendix: how to reproduce
