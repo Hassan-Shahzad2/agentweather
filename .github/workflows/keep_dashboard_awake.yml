@@ -1,0 +1,31 @@
+# Keeps the public Streamlit dashboard from going to sleep: opens it in a headless browser
+# every 6 hours (Streamlit Community Cloud sleeps apps after a stretch without visitors).
+name: keep-dashboard-awake
+
+on:
+  schedule:
+    - cron: "41 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: keep-dashboard-awake
+  cancel-in-progress: true
+
+jobs:
+  visit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Install Playwright and Chromium
+        run: |
+          python -m pip install playwright==1.49.1
+          python -m playwright install --with-deps chromium
+      - name: Open the dashboard
+        run: python scripts/keep_dashboard_awake.py
