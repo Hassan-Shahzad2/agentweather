@@ -83,3 +83,16 @@ def test_everything_accepts_empty_logs():
     assert V.drift_latest(empty).empty and V.drift_events(empty).empty
     assert V.forecast_errors(empty, empty).empty
     assert V.wind_dir_name(350) == "N" and V.wind_dir_name(225) == "SW"
+
+
+def test_wind_direction_now_and_history_come_from_degrees_or_sin_cos():
+    obs = observed()                                    # sin 1, cos 0 -> 90 degrees
+    assert V.observed_series(obs, "wind_dir").iloc[-1] == 90.0
+    obs2 = obs.assign(wind_dir_deg=200.0)
+    assert V.observed_series(obs2, "wind_dir").iloc[-1] == 200.0
+    f = forecasts(T0)
+    f = pd.concat([f, f[f["metric"] == "aqi_us"].assign(metric="wind_dir", value=100.0)])
+    cards = {c["metric"]: c for c in V.metric_cards(V.latest_forecast(f), obs)}
+    assert cards["wind_dir"]["now"] == 90.0
+    df = V.history_and_forecast(V.latest_forecast(f), obs, "wind_dir", hours_back=5)
+    assert (df["kind"] == "observed").sum() == 5

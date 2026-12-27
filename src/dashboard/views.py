@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 
+import numpy as np
 import pandas as pd
 
 from src.agents.forecast import LABELS, UNITS
@@ -46,6 +47,22 @@ def wind_dir_name(deg: float) -> str:
     return names[int(((deg % 360) + 22.5) // 45) % 8]
 
 
+def observed_series(observed: pd.DataFrame, metric: str) -> pd.Series | None:
+    """Observed values of a forecast metric. Wind direction is stored as degrees (wind_dir_deg)
+    or as its sine and cosine in the feature table, not under the forecast name wind_dir."""
+    if observed.empty:
+        return None
+    if metric in observed:
+        return observed[metric].dropna()
+    if metric == "wind_dir":
+        if "wind_dir_deg" in observed:
+            return observed["wind_dir_deg"].dropna()
+        if {"wind_dir_sin", "wind_dir_cos"} <= set(observed.columns):
+            sc = observed[["wind_dir_sin", "wind_dir_cos"]].dropna()
+            return pd.Series(np.degrees(np.arctan2(sc["wind_dir_sin"], sc["wind_dir_cos"])) % 360, index=sc.index)
+    return None
+
+
 def metric_cards(latest: pd.DataFrame, observed: pd.DataFrame) -> list[dict]:
     """One card per metric: latest observation, +24 h forecast and the 24 h range."""
     cards = []
@@ -55,10 +72,8 @@ def metric_cards(latest: pd.DataFrame, observed: pd.DataFrame) -> list[dict]:
         g = latest[latest["metric"] == metric]
         if g.empty:
             continue
-        now = None
-        if not observed.empty and metric in observed:
-            s = observed[metric].dropna()
-            now = float(s.iloc[-1]) if len(s) else None
+        s = observed_series(observed, metric)
+        now = float(s.iloc[-1]) if s is not None and len(s) else None
         h24 = g[g["horizon_h"] == g["horizon_h"].max()]["value"].iloc[0]
         cards.append({"metric": metric, "label": LABELS[metric], "unit": UNITS[metric], "now": now,
                       "in_24h": float(h24), "low": float(g["value"].min()), "high": float(g["value"].max()),
@@ -70,10 +85,11 @@ def history_and_forecast(latest: pd.DataFrame, observed: pd.DataFrame, metric: s
                          hours_back: int = 48) -> pd.DataFrame:
     """Long table for a chart: observed history and the forecast, with a 'kind' column."""
     parts = []
-    if not observed.empty and metric in observed:
-        o = observed[[metric]].dropna().iloc[-hours_back:]
+    o = observed_series(observed, metric)
+    if o is not None and len(o):
+        o = o.iloc[-hours_back:]
         idx = o.index.tz_convert(TZ) if o.index.tz is not None else o.index.tz_localize("UTC").tz_convert(TZ)
-        parts.append(pd.DataFrame({"time": idx, "value": o[metric].to_numpy(), "kind": "observed"}))
+        parts.append(pd.DataFrame({"time": idx, "value": o.to_numpy(), "kind": "observed"}))
     f = latest[latest["metric"] == metric] if not latest.empty else latest
     if not f.empty:
         parts.append(pd.DataFrame({"time": f["time"].to_numpy(), "value": f["value"].to_numpy(),
