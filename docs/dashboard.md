@@ -66,3 +66,12 @@ The app sleeps after a few days without visitors; opening it wakes it in about a
   not. A small file keeps the free host fast to start.
 - **Logic outside Streamlit.** All selection and joining (newest forecast, worst alert first,
   matching forecasts with observations) is in `src/dashboard/views.py`, so it is unit-tested.
+
+## Keeping the app awake
+
+Streamlit Community Cloud puts a free app to sleep after a stretch without visitors; the next
+visitor then sees "This app has gone to sleep" and has to wait for it to start. The workflow
+`keep-dashboard-awake` (`scripts/keep_dashboard_awake.py`) opens the dashboard in a headless
+Chromium every 6 hours, presses "Yes, get this app back up!" if the app is asleep, and waits until
+the first page has drawn. A plain HTTP ping is not enough, because the app runs over a websocket.
+First run (27 Dec 2026): the app was asleep, was woken and loaded.
