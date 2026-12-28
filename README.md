@@ -14,7 +14,7 @@ weather report, and watches for data and model drift. Every agent decision is lo
 > **Status:** all phases are built and running: setup, ingestion, the hourly Feature Store
 > pipeline, the 4-year backfill, the EDA, training (six model families, SHAP, Model Registry,
 > daily training), the four agents, drift detection, full automation and the dashboard. Every
-> production model beats the naive baseline ([report §5](docs/REPORT.md)). The brief is tracked
+> production model beats the naive baseline ([report, section 8](report/AgentWeather_Report.pdf)). The brief is tracked
 > line by line in [`docs/requirements_checklist.md`](docs/requirements_checklist.md).
 >
 > **Live dashboard: [agentweather-m-hassan.streamlit.app](https://agentweather-m-hassan.streamlit.app/)** ([how it works](docs/dashboard.md)).
@@ -25,7 +25,7 @@ weather report, and watches for data and model drift. Every agent decision is lo
 |---|---|
 | End-to-end automated forecasting system with a working agentic layer | this repository: hourly feature pipeline + 4 LangGraph agents, daily training, drift-triggered retraining, all on GitHub Actions ([Actions tab](https://github.com/Hassan-Shahzad2/agentweather/actions)) |
 | Deployed, publicly accessible dashboard | **https://agentweather-m-hassan.streamlit.app/** |
-| Report: data sources, imputation, model choices, issues and fixes, agent performance (alert quality, drift detection, LLM call failures) | **[docs/REPORT.md](docs/REPORT.md)** (§2, §3, §5, §7, §6) |
+| Report: complete implementation, setup, data sources, imputation, model choices, challenges and fixes, agent performance (alert quality, drift detection, LLM call failures) | **[report/AgentWeather_Report.pdf](report/AgentWeather_Report.pdf)** (PDF) |
 | Every requirement of the brief, line by line | [docs/requirements_checklist.md](docs/requirements_checklist.md) |
 
 ## Architecture
@@ -80,6 +80,7 @@ agentweather/
 ├── notebooks/       exploration and EDA (00_api_exploration, 01_eda)
 ├── app/             Streamlit dashboard (pages in app/sections/)
 ├── reports/         EDA and model reports: figures, tables, SHAP (read by the dashboard)
+├── report/          final project report (PDF)
 ├── pipelines/       runnable pipelines (features, backfill, training, agents, upkeep, reports)
 ├── scripts/         helper scripts (secret check, dashboard checks, keep-awake visit)
 ├── tests/           unit tests (pytest), no internet or keys needed
@@ -161,7 +162,8 @@ Before every commit, check that no key has leaked into a project file:
 - [Drift detection](docs/drift.md)
 - [Dashboard](docs/dashboard.md)
 - [Requirements checklist](docs/requirements_checklist.md)
-- **[Final report](docs/REPORT.md)**
+- **[Final report (PDF)](report/AgentWeather_Report.pdf)**
+- [Detailed results in Markdown](docs/REPORT.md): full score tables and agent measurements
 - [Issues and fixes](docs/ISSUES.md)
 
 ## License

@@ -97,11 +97,11 @@ Forecasting System*), where it is met, and its status. Updated at the end of eac
 | ... "Agent Activity" panel with alerts | Alerts page (by audience) and Agent activity page (runs, LLM calls) | ✅ |
 | ... EDA and SHAP explanations | Insights page: EDA charts, model comparison, SHAP global and local | ✅ |
 | ... drift events and metrics, failed agent calls | Monitoring page (drift scores, forecast error, events) and the failure log on Agent activity | ✅ |
-| Report: sources | `docs/REPORT.md` §2 (detail: `docs/data_sources.md`) | ✅ |
-| Report: imputation | `docs/REPORT.md` §3 (detail: `docs/imputation.md`) | ✅ |
-| Report: model choices | `docs/REPORT.md` §5 (detail: `docs/model_choices.md`) | ✅ |
-| Report: issues and fixes | `docs/REPORT.md` §7 (full log: `docs/ISSUES.md`) | ✅ |
-| Report: agent performance (alert quality, drift detection, LLM failures) | `docs/REPORT.md` §6; measured by `pipelines/agent_report.py` (agent-report button) | ✅ measured 11–27 Dec 2026: 302 agent runs, alert precision 100 %, recall 64 % (all misses rain), model drift caught for AQI and wind direction with 3 retrains, 310/310 alert LLM calls answered, template never needed |
+| Report: sources | `report/AgentWeather_Report.pdf` §4 (detail: `docs/data_sources.md`) | ✅ |
+| Report: imputation | `report/AgentWeather_Report.pdf` §5 (detail: `docs/imputation.md`) | ✅ |
+| Report: model choices | `report/AgentWeather_Report.pdf` §8 (detail: `docs/model_choices.md`) | ✅ |
+| Report: issues and fixes | `report/AgentWeather_Report.pdf` §14 (full log: `docs/ISSUES.md`) | ✅ |
+| Report: agent performance (alert quality, drift detection, LLM failures) | `report/AgentWeather_Report.pdf` §13; measured by `pipelines/agent_report.py` (agent-report button) | ✅ measured 11–27 Dec 2026: 302 agent runs, alert precision 100 %, recall 64 % (all misses rain), model drift caught for AQI and wind direction with 3 retrains, 310/310 alert LLM calls answered, template never needed |
 
 ## Beyond the brief
 
