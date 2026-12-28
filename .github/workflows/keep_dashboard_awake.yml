@@ -1,10 +1,10 @@
 # Keeps the public Streamlit dashboard from going to sleep: opens it in a headless browser
-# every 6 hours (Streamlit Community Cloud sleeps apps after a stretch without visitors).
+# every 2 hours (Streamlit Community Cloud sleeps apps after a stretch without visitors).
 name: keep-dashboard-awake
 
 on:
   schedule:
-    - cron: "41 */6 * * *"
+    - cron: "41 */2 * * *"
   workflow_dispatch:
 
 permissions:

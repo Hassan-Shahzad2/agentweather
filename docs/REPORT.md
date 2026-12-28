@@ -353,7 +353,7 @@ The full log with dates is in [ISSUES.md](ISSUES.md). The most important ones:
 | Writes slowed again a few days later (one feature write 13 min): Delta keeps commit-log entries for 30 days by default, so pruning removed nothing | log retention set to 2 days on every table: feature write 796 s → 269 s, hourly run about 65 → 22 min |
 | Writes still slowed down within each day (90 s after the upkeep, 800 s by the next morning; two agent runs cut off at 30 min): Delta only checkpoints by itself every 100 commits | checkpoint interval set to 10 on every table: writes stay at about 210–450 s all day |
 | The Drift Agent opened a new GitHub issue on every hourly run while drift lasted | it first checks for an open issue with the same title; duplicates closed |
-| The free Streamlit app goes to sleep after a stretch without visitors | a scheduled GitHub Actions job opens it in a headless browser every 6 hours and presses the wake-up button if needed |
+| The free Streamlit app goes to sleep after a stretch without visitors | a scheduled GitHub Actions job opens it in a headless browser every 2 hours and presses the wake-up button if needed |
 | Open-Meteo's daily limit (counted per IP, and GitHub runners share IPs) sometimes failed a run | a daily-limit 429 now skips that run cleanly; the next run re-fetches the last 24 hours |
 
 ## 8. Limitations and future work
@@ -367,7 +367,7 @@ The full log with dates is in [ISSUES.md](ISSUES.md). The most important ones:
   be the next step.
 - **Free tiers:** GitHub's scheduler is not exact (an external hourly trigger covers it),
   Hopsworks free projects have limited compute (all writes now avoid paid jobs), and Streamlit
-  apps sleep without visitors (a visit every 6 hours keeps it awake).
+  apps sleep without visitors (a visit every 2 hours keeps it awake).
 - **Alert thresholds** are fixed; a local health study could tune them for Lahore.
 
 ## Appendix: how to reproduce

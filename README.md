@@ -48,7 +48,7 @@ weather report, and watches for data and model drift. Every agent decision is lo
 | `feature_pipeline.yml` | every hour at :05 (started by cron-job.org), GitHub's own schedule at :17 and :47 as a backup, + button | ingestion and features, then the agent graph: Forecast → Alert → Drift → Weather Report (daily, or after a new alert) |
 | `train.yml` | daily 01:43 + Drift Agent + button | all model families, Model Registry update (replace only if better) |
 | `maintain_store.yml` | daily 00:23 + button | Delta table upkeep: table settings, checkpoint, compact, prune, vacuum (no paid Hopsworks job) |
-| `keep_dashboard_awake.yml` | every 6 hours + button | opens the public dashboard in a headless browser so Streamlit does not put it to sleep |
+| `keep_dashboard_awake.yml` | every 2 hours + button | opens the public dashboard in a headless browser so Streamlit does not put it to sleep |
 | `ci.yml` | every push and pull request | lint (ruff) and unit tests |
 | `agent_report.yml` | button | agent performance tables for report §6 |
 | `backfill.yml`, `eda.yml`, `migrate_delta.yml` | button | history backfill, EDA report, one-off table migration |
