@@ -72,6 +72,7 @@ The app sleeps after a few days without visitors; opening it wakes it in about a
 Streamlit Community Cloud puts a free app to sleep after a stretch without visitors; the next
 visitor then sees "This app has gone to sleep" and has to wait for it to start. The workflow
 `keep-dashboard-awake` (`scripts/keep_dashboard_awake.py`) opens the dashboard in a headless
-Chromium every 2 hours, presses "Yes, get this app back up!" if the app is asleep, and waits until
+Chromium every 2 hours (and the `dashboard` job of the hourly feature pipeline does the same
+visit every hour, because GitHub often starts scheduled jobs hours late), presses "Yes, get this app back up!" if the app is asleep, and waits until
 the first page has drawn. A plain HTTP ping is not enough, because the app runs over a websocket.
 First run (27 Dec 2026): the app was asleep, was woken and loaded.
