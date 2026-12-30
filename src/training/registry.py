@@ -114,8 +114,8 @@ class HopsworksRegistry(Registry):
             art.save(Path(tmp) / "artifact")
             model = self.mr.python.create_model(
                 name=MODEL_PREFIX + art.metric, metrics=scores,
-                description=f"{art.metric}: {art.family}, trained on {art.meta['train_window'][0][:10]} -> "
-                            f"{art.meta['train_window'][1][:10]} (AgentWeather)")
+                description=f"{art.metric}: {art.family}, fitted on {art.meta.get('refit_window', art.meta['train_window'])[0][:10]} -> "
+                            f"{art.meta.get('refit_window', art.meta['train_window'])[1][:10]} (AgentWeather)")
             model.save(str(Path(tmp) / "artifact"))
         art.meta["version"] = int(model.version)
         return int(model.version)

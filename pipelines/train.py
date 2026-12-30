@@ -6,9 +6,16 @@ family -> score -> Model Registry with the replace-only-if-better rule.
     python -m pipelines.train --source cache --registry local   # offline, from the EDA cache
     python -m pipelines.train --families naive,ridge   # a quick subset
 
-Daily run: validation = the newest 180 days that have labels, training = everything before
-(with a 24 h gap). The current production model of each metric is re-scored on the SAME window
-and replaced only if the new best model beats it by at least 1 % and beats the naive baseline.
+Daily run (and every run the Drift Agent asks for):
+1. Validation = the newest 180 days that have labels, training = everything before (24 h gap).
+   Every family is trained on the training part and scored on validation (out of sample).
+2. Choose the family: the current production family stays unless another family is at least
+   1 % better on the same validation window and beats the naive baseline.
+3. Refit the chosen family on ALL labelled hours (training + validation) and deploy that. So
+   the deployed model has also learnt the newest conditions, including any that caused drift;
+   the validation scores stored with it are the out-of-sample ones from step 1.
+4. Store an 80 % forecast range per horizon, from the out-of-sample errors of the newest 90
+   validation days (shown around every forecast on the dashboard).
 """
 
 from __future__ import annotations
@@ -21,6 +28,8 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+
+import dataclasses
 
 from src.eda.load import load
 from src.training import data as D
@@ -48,6 +57,70 @@ def scores_h24(table: pd.DataFrame, metric: str, family: str) -> dict:
     return {k: v for k, v in r.iloc[0].to_dict().items() if k not in ("metric", "family", "split", "horizon")}
 
 
+INTERVAL_LEVEL = 0.8          # 80 % range: the 10th and 90th percentile of recent errors
+INTERVAL_DAYS = 90
+
+
+def all_labelled(ds: D.Dataset) -> D.Dataset:
+    """The same data with every labelled issue hour (train, gap, validation) used for fitting."""
+    split = ds.split.where(~ds.split.isin(["train", "gap", "validation"]), "train")
+    return dataclasses.replace(ds, split=split)
+
+
+def refit(ds: D.Dataset, family: str, targets: list[str], log=print) -> tuple[dict, pd.Series, pd.Index]:
+    """Fit `family` again on all labelled hours; returns (models, night table, rows used)."""
+    import warnings
+
+    from src.training.models import make
+
+    full = all_labelled(ds)
+    rows = full.rows("train")
+    models = {}
+    for t in targets:
+        t0 = time.time()
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            models[t] = make(family).fit(full, t, rows)
+        log(f"    refit {t:<14} {family:<8} on {len(rows):,} hours in {time.time() - t0:.0f} s")
+    return models, E.night_table(full, rows), rows
+
+
+def _signed_angle(true_deg, pred_deg):
+    return (np.asarray(true_deg) - np.asarray(pred_deg) + 180) % 360 - 180
+
+
+def intervals(ds: D.Dataset, run: E.Run, family: str, metric: str, days: int = INTERVAL_DAYS,
+              level: float = INTERVAL_LEVEL) -> dict | None:
+    """Offsets to add to a forecast for an `level` range, per horizon, from the out-of-sample
+    errors (observed - forecast) of the newest `days` of validation. None for rain probability."""
+    if metric == "rain_occurred":
+        return None
+    rows = ds.rows("validation")
+    rows = rows[rows > rows.max() - pd.Timedelta(days=days)] if len(rows) else rows
+    if not len(rows):
+        return None
+    lo_q, hi_q = (1 - level) / 2, 1 - (1 - level) / 2
+    pos = ds.rows("validation").get_indexer(rows)
+    lower, upper = [], []
+    for j, h in enumerate(D.HORIZONS):
+        if metric == "wind_dir":
+            ok = (ds.usable["wind_dir_sin"].loc[rows, h] & ds.usable["wind_dir_cos"].loc[rows, h]).to_numpy()
+            ok &= ds.labels["wind_speed_ms"].loc[rows, h].to_numpy() >= 1.0      # direction means little when calm
+            true = np.degrees(np.arctan2(ds.labels["wind_dir_sin"].loc[rows, h], ds.labels["wind_dir_cos"].loc[rows, h]))
+            ps = run.predictions[(family, "wind_dir_sin", "validation")][pos, j]
+            pc = run.predictions[(family, "wind_dir_cos", "validation")][pos, j]
+            err = _signed_angle(true.to_numpy(), np.degrees(np.arctan2(ps, pc)))[ok]
+        else:
+            t = E.METRIC_TARGETS[metric][0]
+            ok = ds.usable[t].loc[rows, h].to_numpy()
+            err = (ds.labels[t].loc[rows, h].to_numpy() - run.predictions[(family, t, "validation")][pos, j])[ok]
+        if len(err) < 20:
+            return None
+        lower.append(round(float(np.quantile(err, lo_q)), 4))
+        upper.append(round(float(np.quantile(err, hi_q)), 4))
+    return {"level": level, "days": days, "lower": lower, "upper": upper}
+
+
 def rescore(ds: D.Dataset, art: Artifact, night) -> float:
     """Primary validation score (+ 24 h) of a registered model on this run's window."""
     run = E.Run(night=night)
@@ -58,37 +131,75 @@ def rescore(ds: D.Dataset, art: Artifact, night) -> float:
     return float(t[t.metric == art.metric][E.primary(art.metric)].iloc[0])
 
 
-def promote(ds, run, table, best, registry, log=print) -> list[dict]:
+def family_score(table: pd.DataFrame, metric: str, family: str) -> float | None:
+    """Out-of-sample validation score (+ 24 h) of a family trained in this run."""
+    r = table[(table.metric == metric) & (table.family == family) & (table.horizon == D.OFFICIAL)]
+    return float(r.iloc[0][E.primary(metric)]) if len(r) else None
+
+
+def choose(metric: str, best_family: str, best_score: float, naive_score: float,
+           production_family: str | None, production_score: float | None) -> tuple[str | None, str, str]:
+    """(family to deploy or None, decision, reason). The production family stays unless the best
+    family beats naive and is at least 1 % better on the same window (decide())."""
+    if production_family is None:
+        verdict, why = decide(metric, best_score, naive_score, None, E.MARGIN)
+        return (best_family, "replaced", why) if verdict == "replaced" else (None, "kept", why)
+    verdict, why = decide(metric, best_score, naive_score, production_score, E.MARGIN)
+    if verdict == "replaced" and best_family != production_family:
+        return best_family, "replaced", f"switched from {production_family} to {best_family}: {why}"
+    if production_score is not None and production_score < naive_score:
+        return production_family, "replaced", f"kept the {production_family} family ({why}); refit on all data"
+    return None, "kept", f"{production_family} no longer beats the naive baseline and no candidate does"
+
+
+def promote(ds, run, table, best, registry, log=print, refit_fn=refit) -> list[dict]:
     decisions = []
     stats = feature_stats(ds)
     train_rows, val_rows = ds.rows("train"), ds.rows("validation")
     for _, b in best.iterrows():
-        metric, family = b["metric"], b["best_family"]
+        metric, best_family = b["metric"], b["best_family"]
         current = registry.production(metric)
-        current_score = rescore(ds, current, run.night) if current is not None else None
-        verdict, why = decide(metric, b["best"], b["naive"], current_score, E.MARGIN)
+        prod_family = current.family if current is not None else None
+        prod_score = None
+        if current is not None:
+            prod_score = family_score(table, metric, prod_family)
+            if prod_score is None:                     # family not trained in this run
+                prod_score = rescore(ds, current, run.night)
+        family, verdict, why = choose(metric, best_family, float(b["best"]), float(b["naive"]),
+                                      prod_family, prod_score)
         row = {"metric": metric, "decided_ts": now_ts(), "decision": verdict, "reason": why,
-               "candidate_family": family, "candidate_score": float(b["best"]),
+               "candidate_family": best_family, "candidate_score": float(b["best"]),
                "naive_score": float(b["naive"]), "score_name": b["score"],
-               "production_score": float(current_score) if current_score is not None else float("nan"),
+               "production_score": float(prod_score) if prod_score is not None else float("nan"),
                "validation_start": str(val_rows.min()), "validation_end": str(val_rows.max()),
                "version": int(current.meta["version"]) if current is not None else -1}
-        if verdict == "replaced":
+        if family is not None:
+            targets = E.METRIC_TARGETS[metric]
+            models, night, fit_rows = refit_fn(ds, family, targets, log=log)
             by_h = table[(table.metric == metric) & (table.family == family)]
-            art = Artifact(metric, family, {t: run.models[(family, t)] for t in E.METRIC_TARGETS[metric]}, {
+            art = Artifact(metric, family, models, {
                 "metric": metric, "family": family, "horizons": D.HORIZONS,
-                "features": ds.features, "train_window": [str(train_rows.min()), str(train_rows.max())],
+                "features": ds.features,
+                # the out-of-sample run: what the scores below and the drift reference refer to
+                "train_window": [str(train_rows.min()), str(train_rows.max())],
                 "validation_window": [str(val_rows.min()), str(val_rows.max())],
+                # what the deployed model was fitted on: every labelled hour
+                "refit_window": [str(fit_rows.min()), str(fit_rows.max())],
                 "validation_scores_h24": scores_h24(table, metric, family),
                 "validation_rmse_by_horizon": dict(zip(by_h.horizon.astype(int), by_h.rmse.astype(float))),
+                "validation_mae_by_horizon": dict(zip(by_h.horizon.astype(int), by_h.mae.astype(float))),
+                "interval": intervals(ds, run, family, metric),
                 "naive_score_h24": float(b["naive"]), "primary_score": b["score"],
-                "night_table": {f"{k[0]}_{k[1]}": bool(v) for k, v in run.night.items()},
+                "night_table": {f"{k[0]}_{k[1]}": bool(v) for k, v in night.items()},
                 "feature_stats": stats,
                 "trained_at": pd.Timestamp.now(tz="UTC").isoformat()})
             row["version"] = registry.register(art)
+            row["candidate_family"] = family
+            row["candidate_score"] = float(family_score(table, metric, family))
         decisions.append(row)
-        log(f"  {metric:<14} {family:<8} {b['score']} {b['best']:.4g} (naive {b['naive']:.4g}, "
-            f"production {format(current_score, '.4g') if current_score is not None else '-'}) -> {verdict}: {why}")
+        log(f"  {metric:<14} best {best_family:<8} {b['score']} {b['best']:.4g} (naive {b['naive']:.4g}, "
+            f"production {prod_family or '-'} {format(prod_score, '.4g') if prod_score is not None else '-'}) "
+            f"-> {verdict}: {why}")
     registry.log_decisions(decisions)
     return decisions
 
