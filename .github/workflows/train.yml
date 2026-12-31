@@ -16,7 +16,7 @@ on:
         default: false
 
 permissions:
-  contents: read
+  contents: write    # copy the production models to the fallback snapshot (a GitHub release)
 
 concurrency:
   group: training
@@ -39,6 +39,7 @@ jobs:
       - name: Train
         env:
           HOPSWORKS_API_KEY: ${{ secrets.HOPSWORKS_API_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: python -m pipelines.train --source hopsworks ${{ inputs.report && '--report' || '' }}
       - uses: actions/upload-artifact@v4
         if: always()

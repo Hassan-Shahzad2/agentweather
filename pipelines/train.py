@@ -204,6 +204,56 @@ def promote(ds, run, table, best, registry, log=print, refit_fn=refit) -> list[d
     return decisions
 
 
+def export_frame(frame: pd.DataFrame) -> bytes:
+    """The full training table (features and targets, every hour) for the snapshot, so training
+    and inference can go on without the Feature Store. float32 keeps the file small."""
+    from src.utils import snapshot as SN
+
+    out = frame.copy()
+    floats = out.select_dtypes("float64").columns
+    out[floats] = out[floats].astype("float32")
+    return SN.parquet_bytes(out)
+
+
+def backup_frame() -> pd.DataFrame:
+    from src.utils import snapshot as SN
+
+    frame = SN.fetch_parquet("dataset.parquet")
+    frame.index = pd.to_datetime(frame.index, utc=True)
+    floats = frame.select_dtypes("float32").columns
+    frame[floats] = frame[floats].astype("float64")
+    try:                                   # add the hours collected since the export
+        recent = SN.fetch_parquet("recent_features.parquet")
+        recent.index = pd.to_datetime(recent.index, utc=True)
+        new = recent.loc[recent.index > frame.index.max(), [c for c in frame.columns if c in recent]]
+        frame = pd.concat([frame, new]).sort_index()
+    except Exception:  # noqa: BLE001
+        pass
+    return frame
+
+
+def backup_registry():
+    """The snapshot's production models as a local registry; new versions go back to the snapshot."""
+    import tempfile
+
+    from src.utils import snapshot as SN
+
+    return LocalRegistry(SN.fetch_models(Path(tempfile.mkdtemp()) / "registry"))
+
+
+def save_models_snapshot(registry, log=print, extra: dict | None = None) -> None:
+    """Copy every production model (and `extra` files) outside Hopsworks (src/utils/snapshot.py)."""
+    from src.utils import snapshot as SN
+
+    try:
+        arts = {m: registry.production(m) for m in E.METRIC_TARGETS}
+        arts = {m: a for m, a in arts.items() if a is not None}
+        SN.publish({"models.zip": SN.models_zip(arts), "model_meta.json": SN.json_bytes(SN.model_meta(arts)),
+                    **(extra or {})}, log=log)
+    except Exception as e:  # noqa: BLE001 - the copy must never fail the training run
+        log(f"  [snapshot] models not saved: {type(e).__name__}: {str(e)[:200]}")
+
+
 # ---------- report (fixed split) ----------
 
 def report(ds: D.Dataset, run: E.Run, out: Path = REPORT, explain: bool = True) -> pd.DataFrame:
@@ -298,7 +348,15 @@ def main(argv=None) -> int:
     if "naive" not in families:
         families = ["naive"] + families
     try:
-        frame = load(a.source).drop(columns=["split"])
+        backup = False
+        try:
+            frame = load(a.source).drop(columns=["split"])
+        except Exception as e:  # noqa: BLE001 - Feature Store down: train from the exported copy
+            if a.source != "hopsworks" or a.report:
+                raise
+            print(f"[fallback] Feature Store unreachable ({type(e).__name__}: {str(e)[:150]}); "
+                  "training on the exported dataset in the snapshot")
+            frame, backup = backup_frame(), True
         print(f"Loaded {len(frame):,} hours ({frame.index.min()} -> {frame.index.max()})")
         if a.report:
             ds = D.build(frame)
@@ -313,9 +371,15 @@ def main(argv=None) -> int:
             run = E.train_all(ds, families)
             table = E.score(ds, run, "validation", horizons=[D.OFFICIAL])
             best = E.best_per_metric(table)
-            registry = HopsworksRegistry() if a.registry == "hopsworks" else LocalRegistry()
+            if backup:
+                registry = backup_registry()
+            else:
+                registry = HopsworksRegistry() if a.registry == "hopsworks" else LocalRegistry()
             full = E.score(ds, run, "validation")
             promote(ds, run, full, best, registry)
+            if a.registry == "hopsworks":
+                extra = {} if backup else {"dataset.parquet": export_frame(frame)}
+                save_models_snapshot(registry, extra=extra)
         print(f"Done in {time.time() - t0:.0f} s")
     except Exception as e:  # noqa: BLE001
         print(f"FAILED: {type(e).__name__}: {e}", file=sys.stderr)
