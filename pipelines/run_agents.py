@@ -7,6 +7,11 @@
                                                          # ledger as CSV files in data/agents/
     python -m pipelines.run_agents --local --force-hazard  # test: hazardous forecast -> alerts + report
 
+If the Feature Store or the Model Registry cannot be reached, the run uses the saved snapshot
+instead (src/utils/snapshot.py): the last 40 days of features and the production models. Its
+results are kept in the snapshot too, so the dashboard can still show them, and its agent rows
+wait in `pending_ledger.json` until a later run can write them to the Feature Store.
+
 The run type is "daily" when the last weather report is older than 20 hours, so the daily
 report still comes even when GitHub skips or delays scheduled runs.
 """
@@ -21,7 +26,7 @@ import pandas as pd
 
 from src.agents import forecast as F
 from src.agents import graph as G
-from src.agents.ledger import HopsworksLedger, MemoryLedger
+from src.agents.ledger import HopsworksLedger, MemoryLedger, RecordingLedger
 from src.monitoring import drift as Dr
 
 
@@ -52,6 +57,62 @@ def cache_sources():
         start, train_end = train_window(arts)
         return Dr.seasonal_reference(full.loc[start:], features.index.max(), train_end)
     return features, reference
+
+
+def snapshot_sources():
+    """Fallback when Hopsworks is down: features, models and the last run from the snapshot."""
+    import tempfile
+    from pathlib import Path
+
+    from src.training.registry import LocalRegistry
+    from src.utils import snapshot as SN
+
+    features = SN.fetch_parquet("recent_features.parquet")
+    features.index = pd.to_datetime(features.index, utc=True)
+    registry = LocalRegistry(SN.fetch_models(Path(tempfile.mkdtemp()) / "registry"))
+    ledger = MemoryLedger()
+    try:
+        for name, records in SN.fetch_json("latest.json").get("tables", {}).items():
+            ledger.tables[name] = pd.DataFrame(records)
+    except Exception as e:  # noqa: BLE001 - no previous run saved: start fresh
+        print(f"  [fallback] no saved run state ({type(e).__name__})")
+    return features, registry, ledger
+
+
+def save_snapshot(features: pd.DataFrame, ledger: RecordingLedger, source: str) -> None:
+    from src.utils import snapshot as SN
+
+    SN.publish({"recent_features.parquet": SN.parquet_bytes(features),
+                "latest.json": SN.json_bytes({"source": source, "written_ts": int(time.time()),
+                                              "tables": ledger.tables()})})
+
+
+def sync_pending(inner, log=print) -> None:
+    """Hopsworks works again: write the agent rows saved while it was down, then clear them."""
+    from src.utils import snapshot as SN
+
+    try:
+        pending = SN.fetch_json(SN.PENDING)
+    except Exception:  # noqa: BLE001 - nothing saved
+        return
+    if not any(pending.values()):
+        return
+    for name, rows in pending.items():
+        if rows:
+            inner.write(name, [{k: v for k, v in r.items() if k != "written_ts"} for r in rows])
+            log(f"  [sync] wrote {len(rows)} saved {name} rows to the Feature Store")
+    SN.publish({SN.PENDING: SN.json_bytes({})}, log=log)
+
+
+def keep_pending(ledger: RecordingLedger, log=print) -> None:
+    """Hopsworks down: add this run's agent rows to the ones waiting for the Feature Store."""
+    from src.utils import snapshot as SN
+
+    try:
+        old = SN.fetch_json(SN.PENDING)
+    except Exception:  # noqa: BLE001
+        old = {}
+    SN.publish({SN.PENDING: SN.json_bytes(SN.add_pending(old, ledger.tables()))}, log=log)
 
 
 def train_window(arts) -> tuple[pd.Timestamp, pd.Timestamp]:
@@ -96,8 +157,16 @@ def main(argv=None) -> int:
     else:
         from src.training.registry import HopsworksRegistry
 
-        features, ref = hopsworks_sources()
-        registry, ledger = HopsworksRegistry(), HopsworksLedger(wait=a.wait)
+        try:
+            features, ref = hopsworks_sources()
+            registry, ledger, source = HopsworksRegistry(), HopsworksLedger(wait=a.wait), "hopsworks"
+        except Exception as e:  # noqa: BLE001 - Feature Store or Model Registry down
+            print(f"[fallback] Hopsworks unreachable ({type(e).__name__}: {str(e)[:150]}); "
+                  "using the saved snapshot (models and recent features)")
+            features, registry, ledger = snapshot_sources()
+            ref, source = (lambda arts: pd.DataFrame()), "snapshot"
+        inner = ledger
+        ledger = RecordingLedger(ledger)
     print(f"Features: {len(features)} hours up to {features.index.max()} (UTC)")
     ctx = G.Context(ledger=ledger, registry=registry, features=features, dry_run=a.dry_run or a.local)
     ctx.reference = lambda: ref(ctx.artifacts)
@@ -110,6 +179,15 @@ def main(argv=None) -> int:
           f"{time.time() - t0:.0f} s")
     for e in final.get("errors", []):
         print(f"  [error] {e}")
+    if not a.local:
+        save_snapshot(features, ledger, source)
+        if source == "snapshot" or ledger.failures:
+            keep_pending(ledger)
+        else:
+            try:
+                sync_pending(inner)
+            except Exception as e:  # noqa: BLE001 - try again next run
+                print(f"  [sync] saved agent rows not written yet ({type(e).__name__}); will retry")
     return 1 if final["status"] == "failed" else 0
 
 

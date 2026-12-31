@@ -184,17 +184,70 @@ def main(argv=None) -> int:
     p.add_argument("--wait", action="store_true", help="wait until Hopsworks has finished writing")
     a = p.parse_args(argv)
     try:
-        run(HopsworksStore(wait=a.wait), a.start, a.end, keyed=not a.no_keys, dry_run=a.dry_run)
+        store = HopsworksStore(wait=a.wait)
+        run(store, a.start, a.end, keyed=not a.no_keys, dry_run=a.dry_run)
+        if not a.dry_run and a.start is None and a.end is None:
+            sync_after_outage(store, keyed=not a.no_keys)
     except DailyLimitError as e:
         # Not our usage: the quota is per IP and GitHub runners share IPs. Nothing is lost,
         # because the next run re-fetches the last 24 hours. Skip quietly instead of failing.
         print(f"[skip] {e}. Nothing written; the next run redoes the last 24 hours.")
         _github_output("skipped", "true")
         return 0
-    except Exception as e:  # noqa: BLE001 - any failure must turn the GitHub Actions run red
-        print(f"FAILED: {type(e).__name__}: {e}", file=sys.stderr)
-        return 1
+    except Exception as e:  # noqa: BLE001
+        if a.dry_run:
+            print(f"FAILED: {type(e).__name__}: {e}", file=sys.stderr)
+            return 1
+        print(f"[fallback] the Feature Store failed ({type(e).__name__}: {str(e)[:200]}); computing the "
+              "features without it and saving them to the snapshot instead")
+        try:
+            fallback_run(a)
+        except Exception as e2:  # noqa: BLE001 - any failure must turn the GitHub Actions run red
+            print(f"FAILED: {type(e2).__name__}: {e2}", file=sys.stderr)
+            return 1
+        print("::warning::Hopsworks unreachable: features saved to the fallback snapshot only")
+        _github_output("fallback", "true")
     return 0
+
+
+def sync_after_outage(store: Store, keyed: bool = True, now: int | None = None) -> None:
+    """Hopsworks works again after running on the backup: recompute and write every hour since
+    the outage started (raw values, features, targets), then record that Hopsworks is the active
+    source again. If the catch-up fails, the outage stays recorded and the next run tries again."""
+    from src.utils import snapshot as SN
+
+    old = SN.read_status()
+    now = int(time.time()) if now is None else now
+    since = old.get("outage_since")
+    if since:
+        start = utc_hour(pd.Timestamp(since, unit="s", tz="UTC"))
+        print(f"[sync] Hopsworks is back; writing the hours missed since {start} UTC")
+        try:
+            run(store, start=start, keyed=keyed)
+        except Exception as e:  # noqa: BLE001
+            print(f"[sync] catch-up failed ({type(e).__name__}: {str(e)[:200]}); will retry next run")
+            return
+    if old.get("active_source") != "hopsworks" or since:
+        SN.publish({SN.STATUS: SN.json_bytes(SN.status_after(old, "hopsworks", now))})
+
+
+def fallback_run(a) -> None:
+    """Hopsworks down: the same features from the freshly fetched data (24 h + 48 h warm-up is
+    enough for every lag and rolling window), merged into the snapshot's recent features."""
+    from src.eda.load import tidy
+    from src.features.store import MemoryStore
+    from src.utils import snapshot as SN
+
+    fresh = tidy(run(MemoryStore(), a.start, a.end, keyed=not a.no_keys))
+    try:
+        old = SN.fetch_parquet("recent_features.parquet")
+        old.index = pd.to_datetime(old.index, utc=True)
+    except Exception:  # noqa: BLE001 - no snapshot yet
+        old = pd.DataFrame()
+    merged = SN.merge_features(old, fresh)
+    status = SN.status_after(SN.read_status(), "backup", int(time.time()))
+    if not SN.publish({"recent_features.parquet": SN.parquet_bytes(merged), SN.STATUS: SN.json_bytes(status)}):
+        raise RuntimeError("Hopsworks is down and the snapshot could not be updated either")
 
 
 if __name__ == "__main__":

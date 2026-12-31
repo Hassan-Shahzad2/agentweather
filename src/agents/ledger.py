@@ -193,3 +193,36 @@ class HopsworksLedger(Ledger):
         except Exception as e:  # noqa: BLE001 - e.g. the group exists but has no data yet
             print(f"[warn] reading {name} failed ({type(e).__name__}: {str(e)[:150]}); treating as empty")
             return pd.DataFrame()
+
+
+class RecordingLedger(Ledger):
+    """Wraps another ledger: keeps a copy of every row written in this run (for the snapshot,
+    src/utils/snapshot.py) and survives a Feature Store outage. A write or read that fails is
+    reported, the row stays in the copy, and the run goes on."""
+
+    def __init__(self, inner: Ledger, log=print):
+        self.inner, self.log = inner, log
+        self.rows: dict[str, pd.DataFrame] = {}
+        self.failures: list[str] = []
+
+    def write(self, name, rows):
+        df = prepare(name, rows)
+        if df.empty:
+            return
+        self.rows[name] = pd.concat([self.rows.get(name, pd.DataFrame()), df], ignore_index=True)
+        try:
+            self.inner.write(name, rows)
+        except Exception as e:  # noqa: BLE001 - Hopsworks down: keep going on the copy
+            self.failures.append(f"write {name}: {type(e).__name__}")
+            self.log(f"  [fallback] writing {name} to the Feature Store failed ({type(e).__name__}); kept in the snapshot")
+
+    def read(self, name, since_ts=None):
+        try:
+            return self.inner.read(name, since_ts)
+        except Exception as e:  # noqa: BLE001
+            self.failures.append(f"read {name}: {type(e).__name__}")
+            df = self.rows.get(name, pd.DataFrame())
+            return df if since_ts is None or df.empty else df[df[TIME_COLUMN[name]] >= since_ts]
+
+    def tables(self) -> dict[str, list[dict]]:
+        return {name: df.to_dict("records") for name, df in self.rows.items()}

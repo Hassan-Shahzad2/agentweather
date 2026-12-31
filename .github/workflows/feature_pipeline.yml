@@ -23,6 +23,8 @@ concurrency:                # never two Feature Store writers at once (shared wi
 jobs:
   features:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write        # only used when Hopsworks is down: features go to the fallback snapshot
     timeout-minutes: 30
     outputs:
       skipped: ${{ steps.pipeline.outputs.skipped }}   # "true" when Open-Meteo's daily limit was hit
@@ -46,6 +48,7 @@ jobs:
           HOPSWORKS_API_KEY: ${{ secrets.HOPSWORKS_API_KEY }}
           OPENWEATHER_API_KEY: ${{ secrets.OPENWEATHER_API_KEY }}
           AQICN_TOKEN: ${{ secrets.AQICN_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: python -m pipelines.feature_pipeline
 
   agents:
@@ -54,7 +57,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
-      contents: read
+      contents: write        # update the fallback snapshot (a GitHub release, src/utils/snapshot.py)
       actions: write         # Drift Agent: start the training workflow
       issues: write          # Drift Agent: alert the team with a GitHub issue
     steps:
