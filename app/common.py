@@ -15,11 +15,31 @@ def load() -> dict:
 
 def get() -> dict:
     try:
-        return load()
+        data = load()
+        meta = data.get("_meta", {})
+        source_line(meta)
+        if meta.get("source") == "snapshot":
+            when = pd.Timestamp(meta.get("snapshot_ts", 0), unit="s", tz="UTC").tz_convert("Asia/Karachi")
+            st.warning(f"The Feature Store cannot be reached right now, so this page shows the saved copy "
+                       f"from {when:%a %d %b, %H:%M} (Lahore time). History is limited until it is back.")
+        return data
     except Exception as e:  # noqa: BLE001 - show the reason, never a stack trace with secrets
         st.error(f"Could not read the Feature Store ({type(e).__name__}). Try again in a few minutes.")
         st.caption(str(e)[:300])
         st.stop()
+
+
+SOURCE_NAMES = {"hopsworks": "Hopsworks Feature Store", "snapshot": "backup copy on GitHub (Hopsworks unreachable)",
+                "local": "local test files"}
+
+
+def source_line(meta: dict) -> None:
+    """'Last updated … · Data source: …' at the top of every page."""
+    ts = meta.get("last_updated")
+    when = (pd.Timestamp(ts, unit="s", tz="UTC").tz_convert("Asia/Karachi").strftime("%a %d %b, %H:%M")
+            if ts else "unknown")
+    st.caption(f"Last updated {when} (Lahore time) · Data source: "
+               f"{SOURCE_NAMES.get(meta.get('source'), meta.get('source', '?'))}")
 
 
 def header(title: str, caption: str) -> None:
