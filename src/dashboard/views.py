@@ -232,3 +232,70 @@ def forecast_errors(forecasts: pd.DataFrame, observed: pd.DataFrame) -> pd.DataF
     e["time"] = local_time(e["target_ts"])
     e["label"] = e["metric"].map(LABELS)
     return e
+
+
+FAMILY_NAMES = {"naive": "Naive", "climatology": "Climatology", "sarimax": "SARIMAX", "ridge": "Ridge",
+                "gbm": "Gradient boosting", "lstm": "LSTM"}
+
+
+def live_models(models: dict) -> pd.DataFrame:
+    """One row per metric: the production model and its out-of-sample scores at + 24 h
+    (model_meta.json from the daily training)."""
+    rows = []
+    for metric in METRIC_ORDER:
+        m = models.get(metric) if models else None
+        if not m:
+            continue
+        s = m.get("validation_scores_h24") or {}
+        primary = m.get("primary_score") or "rmse"
+        main = s.get(primary, s.get("rmse"))
+        naive = m.get("naive_score_h24")
+        refit = (m.get("refit_window") or m.get("train_window") or [None, None])[1]
+        rows.append({"Metric": LABELS.get(metric, metric), "Model": FAMILY_NAMES.get(m.get("family"), m.get("family")),
+                     "Version": m.get("version"), "RMSE": main, "MAE": s.get("mae"), "R²": s.get("r2"),
+                     "Naive RMSE": naive,
+                     "Better than naive (%)": 100 * (1 - main / naive) if main and naive else None,
+                     "Fitted on data up to": str(refit)[:10] if refit else "",
+                     "Trained": str(m.get("trained_at") or "")[:16].replace("T", " ")})
+    return pd.DataFrame(rows)
+
+
+def shap_targets(models: dict) -> dict[str, str]:
+    """target -> label for the production models that have SHAP charts (not SARIMAX)."""
+    out = {}
+    for metric in METRIC_ORDER:
+        m = models.get(metric) if models else None
+        if not m or m.get("family") not in ("ridge", "gbm", "lstm"):
+            continue
+        fam = FAMILY_NAMES.get(m["family"], m["family"])
+        if metric == "wind_dir":
+            out["wind_dir_sin"] = f"Wind direction, sine part ({fam})"
+            out["wind_dir_cos"] = f"Wind direction, cosine part ({fam})"
+        else:
+            out[metric] = f"{LABELS.get(metric, metric)} ({fam})"
+    return out
+
+
+def family_comparison(results: pd.DataFrame, split: str = "validation") -> pd.DataFrame:
+    """Fixed-split study: one row per metric, one 'RMSE / MAE / R²' cell per family."""
+    r = results[results["split"] == split]
+    fams = [f for f in FAMILY_NAMES if f in set(r["family"])]
+    rows = []
+    for metric in METRIC_ORDER:
+        g = r[r["metric"] == metric].set_index("family")
+        if g.empty:
+            continue
+        row = {"Metric": LABELS.get(metric, metric)}
+        for f in fams:
+            if f not in g.index:
+                row[FAMILY_NAMES[f]] = "–"
+                continue
+            x = g.loc[f]
+            if metric == "rain_occurred":
+                row[FAMILY_NAMES[f]] = f"Brier {x['brier']:.3f}"
+            elif metric == "wind_dir":
+                row[FAMILY_NAMES[f]] = f"{x['circular_mae_deg']:.1f}°"
+            else:
+                row[FAMILY_NAMES[f]] = f"{x['rmse']:.2f} / {x['mae']:.2f} / {x['r2']:.2f}"
+        rows.append(row)
+    return pd.DataFrame(rows)

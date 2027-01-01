@@ -110,3 +110,22 @@ def test_forecast_ranges_from_model_errors():
     df = V.history_and_forecast(r, observed(), "aqi_us", hours_back=5)
     assert df.loc[df["kind"] == "forecast", "lower"].notna().all()
     assert V.with_ranges(latest, {})["lower"].isna().all()
+
+
+def test_live_models_table_and_shap_targets():
+    models = {"temp_c": {"family": "lstm", "version": 9, "primary_score": "rmse", "naive_score_h24": 1.6,
+                         "validation_scores_h24": {"rmse": 1.4, "mae": 1.0, "r2": 0.95},
+                         "refit_window": ["2022-08-05", "2026-12-28 00:00:00+00:00"], "trained_at": "2026-12-29T07:51"},
+              "wind_dir": {"family": "ridge", "version": 4, "primary_score": "circular_mae_deg",
+                           "naive_score_h24": 53.0, "validation_scores_h24": {"circular_mae_deg": 42.0, "mae": 42.0}},
+              "aqi_us": {"family": "sarimax", "version": 1}}
+    t = V.live_models(models)
+    row = t[t["Metric"] == "Temperature"].iloc[0]
+    assert row["Model"] == "LSTM" and row["MAE"] == 1.0 and row["R²"] == 0.95 and row["Fitted on data up to"] == "2026-12-28"
+    assert round(t[t["Metric"] == "Wind direction"]["Better than naive (%)"].iloc[0], 1) == 20.8
+    s = V.shap_targets(models)
+    assert "temp_c" in s and "wind_dir_sin" in s and "aqi_us" not in s       # SARIMAX has no inputs to explain
+    import pandas as pd
+    r = pd.read_csv("reports/models/results_h24.csv")
+    c = V.family_comparison(r, "test")
+    assert "LSTM" in c.columns and c.iloc[0]["Ridge"].count("/") == 2
