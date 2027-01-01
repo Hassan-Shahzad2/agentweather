@@ -77,6 +77,19 @@ def load_snapshot() -> dict:
     return out
 
 
+def model_meta() -> dict:
+    """Production model details (family, version, scores, 80 % ranges) from the snapshot that the
+    daily training writes; {} when it cannot be read (the pages then simply show no ranges)."""
+    if source() == "local":
+        return {}
+    try:
+        from src.utils import snapshot as SN
+
+        return SN.fetch_json("model_meta.json")
+    except Exception:  # noqa: BLE001
+        return {}
+
+
 def load_all() -> dict:
     status: dict = {}
     if source() == "local":
@@ -96,6 +109,7 @@ def load_all() -> dict:
                 data["_meta"]["error"] = type(e).__name__
     data.setdefault("_meta", {"source": "local" if source() == "local" else "hopsworks"})
     data["_meta"]["status"] = status
+    data["_meta"]["models"] = model_meta()
     for name, df in data.items():               # Hopsworks may return other int types
         if not isinstance(df, pd.DataFrame):
             continue

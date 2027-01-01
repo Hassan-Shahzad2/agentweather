@@ -96,3 +96,17 @@ def test_wind_direction_now_and_history_come_from_degrees_or_sin_cos():
     assert cards["wind_dir"]["now"] == 90.0
     df = V.history_and_forecast(V.latest_forecast(f), obs, "wind_dir", hours_back=5)
     assert (df["kind"] == "observed").sum() == 5
+
+
+def test_forecast_ranges_from_model_errors():
+    latest = V.latest_forecast(forecasts(T0))
+    models = {"aqi_us": {"interval": {"level": 0.8, "lower": [-10.0] * 24, "upper": [20.0] * 24}}}
+    r = V.with_ranges(latest, models)
+    a = r[(r["metric"] == "aqi_us") & (r["horizon_h"] == 24)].iloc[0]
+    assert a["lower"] == a["value"] - 10 and a["upper"] == a["value"] + 20
+    assert r[r["metric"] == "temp_c"]["lower"].isna().all()           # no interval stored: no range
+    cards = {c["metric"]: c for c in V.metric_cards(r, observed())}
+    assert cards["aqi_us"]["upper_24h"] - cards["aqi_us"]["lower_24h"] == 30
+    df = V.history_and_forecast(r, observed(), "aqi_us", hours_back=5)
+    assert df.loc[df["kind"] == "forecast", "lower"].notna().all()
+    assert V.with_ranges(latest, {})["lower"].isna().all()

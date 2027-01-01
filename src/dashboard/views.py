@@ -63,6 +63,35 @@ def observed_series(observed: pd.DataFrame, metric: str) -> pd.Series | None:
     return None
 
 
+BOUNDS = {"aqi_us": (0, 500), "temp_c": (None, None), "precip_mm": (0, None), "humidity_pct": (0, 100),
+          "uv_index": (0, None), "wind_speed_ms": (0, None)}
+
+
+def with_ranges(latest: pd.DataFrame, models: dict | None) -> pd.DataFrame:
+    """Add `lower` and `upper` (the 80 % range) to every forecast row, from each production
+    model's out-of-sample errors per horizon (model_meta.json, written by the daily training).
+    Rain probability has no range (it is already a probability); wind direction gets a
+    +/- spread in degrees."""
+    out = latest.copy()
+    out["lower"], out["upper"] = np.nan, np.nan
+    if out.empty or not models:
+        return out
+    for metric, g in out.groupby("metric"):
+        iv = (models.get(metric) or {}).get("interval")
+        if not iv:
+            continue
+        j = g["horizon_h"].astype(int).clip(1, len(iv["lower"])) - 1
+        lo = g["value"].to_numpy() + np.asarray(iv["lower"])[j]
+        hi = g["value"].to_numpy() + np.asarray(iv["upper"])[j]
+        if metric == "wind_dir":
+            lo, hi = lo % 360, hi % 360
+        else:
+            a, b = BOUNDS.get(metric, (None, None))
+            lo, hi = np.clip(lo, a, b), np.clip(hi, a, b)
+        out.loc[g.index, "lower"], out.loc[g.index, "upper"] = lo, hi
+    return out
+
+
 def metric_cards(latest: pd.DataFrame, observed: pd.DataFrame) -> list[dict]:
     """One card per metric: latest observation, +24 h forecast and the 24 h range."""
     cards = []
@@ -75,8 +104,12 @@ def metric_cards(latest: pd.DataFrame, observed: pd.DataFrame) -> list[dict]:
         s = observed_series(observed, metric)
         now = float(s.iloc[-1]) if s is not None and len(s) else None
         h24 = g[g["horizon_h"] == g["horizon_h"].max()]["value"].iloc[0]
+        last = g[g["horizon_h"] == g["horizon_h"].max()]
+        lower = float(last["lower"].iloc[0]) if "lower" in last and last["lower"].notna().any() else None
+        upper = float(last["upper"].iloc[0]) if "upper" in last and last["upper"].notna().any() else None
         cards.append({"metric": metric, "label": LABELS[metric], "unit": UNITS[metric], "now": now,
                       "in_24h": float(h24), "low": float(g["value"].min()), "high": float(g["value"].max()),
+                      "lower_24h": lower, "upper_24h": upper,
                       "model": f"{g['model_family'].iloc[0]} v{int(g['model_version'].iloc[0])}"})
     return cards
 
@@ -92,8 +125,10 @@ def history_and_forecast(latest: pd.DataFrame, observed: pd.DataFrame, metric: s
         parts.append(pd.DataFrame({"time": idx, "value": o.to_numpy(), "kind": "observed"}))
     f = latest[latest["metric"] == metric] if not latest.empty else latest
     if not f.empty:
-        parts.append(pd.DataFrame({"time": f["time"].to_numpy(), "value": f["value"].to_numpy(),
-                                   "kind": "forecast"}))
+        part = pd.DataFrame({"time": f["time"].to_numpy(), "value": f["value"].to_numpy(), "kind": "forecast"})
+        if "lower" in f and metric != "wind_dir":
+            part["lower"], part["upper"] = f["lower"].to_numpy(), f["upper"].to_numpy()
+        parts.append(part)
     return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame(columns=["time", "value", "kind"])
 
 
