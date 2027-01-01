@@ -9,7 +9,7 @@ C.sidebar()
 data = C.get()
 C.header("Lahore: the next 24 hours", "Forecasts from the production models, updated every hour by the Forecast Agent.")
 
-latest = V.latest_forecast(data["forecasts"])
+latest = V.with_ranges(V.latest_forecast(data["forecasts"]), data.get("_meta", {}).get("models"))
 observed = data["observed"]
 if latest.empty:
     C.empty("No forecast yet. The Forecast Agent writes one after the next hourly pipeline run.")
@@ -38,10 +38,15 @@ for row in range(0, len(cards), 4):
         with col, st.container(border=True):
             st.markdown(f"**{c['label']}**")
             st.metric("in 24 h", C.fmt(c["in_24h"], c["unit"]),
-                      help=f"Model: {c['model']}. Range over the next 24 h: "
-                           f"{C.fmt(c['low'], c['unit'])} to {C.fmt(c['high'], c['unit'])}.")
-            st.caption(f"now {C.fmt(c['now'], c['unit'])} · 24 h range "
-                       f"{C.fmt(c['low'], c['unit'])} – {C.fmt(c['high'], c['unit'])}")
+                      help=f"Model: {c['model']}. The likely range comes from the model's errors on the "
+                           "newest 90 days it was tested on: the real value fell inside it 8 times out of 10.")
+            if c["lower_24h"] is not None and c["metric"] == "wind_dir":
+                spread = max(abs(c["upper_24h"] - c["in_24h"]), abs(c["in_24h"] - c["lower_24h"])) % 360
+                st.caption(f"likely within ±{min(spread, 360 - spread):.0f}° (80 % range)")
+            elif c["lower_24h"] is not None:
+                st.caption(f"likely {C.fmt_range(c['lower_24h'], c['upper_24h'], c['unit'])} (80 % range)")
+            st.caption(f"now {C.fmt(c['now'], c['unit'])} · next 24 h: lowest "
+                       f"{C.fmt(c['low'], c['unit'])}, highest {C.fmt(c['high'], c['unit'])}")
 
 st.subheader("Observed and forecast")
 names = {c["metric"]: c["label"] for c in cards}
@@ -55,5 +60,7 @@ for tab, (metric, label) in zip(tabs, names.items()):
             continue
         st.altair_chart(charts.history_forecast(df, latest.loc[latest["metric"] == metric, "unit"].iloc[0], now),
                         width="stretch")
+        if "lower" in df and df["lower"].notna().any():
+            st.caption("Shaded: the 80 % likely range around the forecast, from the model's recent errors.")
         if metric == "rain_occurred":
             st.caption("Chance that at least 0.1 mm of rain falls in that hour (observed: 0 = dry, 1 = rain).")

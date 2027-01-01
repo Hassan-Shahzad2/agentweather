@@ -20,7 +20,15 @@ def history_forecast(df: pd.DataFrame, unit: str, now) -> alt.Chart:
                  alt.Tooltip("value:Q", format=".2f")],
     )
     rule = alt.Chart(pd.DataFrame({"time": [now]})).mark_rule(color="#888", strokeDash=[2, 2]).encode(x="time:T")
-    return (base.mark_line(strokeWidth=2.5) + base.mark_point(size=18, filled=True) + rule).properties(height=300)
+    layers = [base.mark_line(strokeWidth=2.5), base.mark_point(size=18, filled=True), rule]
+    if "lower" in df and df["lower"].notna().any():
+        band = alt.Chart(df[df["lower"].notna()]).mark_area(opacity=0.18, color=COLORS["forecast"]).encode(
+            x="time:T", y=alt.Y("lower:Q", title=y_title), y2="upper:Q",
+            tooltip=[alt.Tooltip("time:T", title="time", format="%a %d %b %H:%M"),
+                     alt.Tooltip("lower:Q", title="80 % range from", format=".2f"),
+                     alt.Tooltip("upper:Q", title="to", format=".2f")])
+        layers.insert(0, band)
+    return alt.layer(*layers).properties(height=300)
 
 
 def scores_vs_threshold(df: pd.DataFrame) -> alt.Chart:

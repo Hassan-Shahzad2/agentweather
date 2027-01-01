@@ -62,6 +62,15 @@ def empty(msg: str) -> None:
     st.info(msg)
 
 
+def fmt_range(lo, hi, unit: str) -> str:
+    """'180–230 US AQI' (the unit once)."""
+    a, b = fmt(lo, unit), fmt(hi, unit)
+    suffix = f" {unit}"
+    if unit not in ("probability", "degrees") and a.endswith(suffix) and b.endswith(suffix):
+        return f"{a[:-len(suffix)]}–{b}"
+    return f"{a} – {b}"
+
+
 def fmt(value, unit: str) -> str:
     if value is None or pd.isna(value):
         return "–"
