@@ -152,7 +152,7 @@ def choose(metric: str, best_family: str, best_score: float, naive_score: float,
     return None, "kept", f"{production_family} no longer beats the naive baseline and no candidate does"
 
 
-def promote(ds, run, table, best, registry, log=print, refit_fn=refit) -> list[dict]:
+def promote(ds, run, table, best, registry, log=print, refit_fn=refit, deployed: dict | None = None) -> list[dict]:
     decisions = []
     stats = feature_stats(ds)
     train_rows, val_rows = ds.rows("train"), ds.rows("validation")
@@ -194,6 +194,8 @@ def promote(ds, run, table, best, registry, log=print, refit_fn=refit) -> list[d
                 "feature_stats": stats,
                 "trained_at": pd.Timestamp.now(tz="UTC").isoformat()})
             row["version"] = registry.register(art)
+            if deployed is not None:
+                deployed[metric] = art
             row["candidate_family"] = family
             row["candidate_score"] = float(family_score(table, metric, family))
         decisions.append(row)
@@ -239,6 +241,34 @@ def backup_registry():
     from src.utils import snapshot as SN
 
     return LocalRegistry(SN.fetch_models(Path(tempfile.mkdtemp()) / "registry"))
+
+
+def explain_deployed(ds: D.Dataset, deployed: dict, log=print) -> dict[str, bytes]:
+    """SHAP charts for every model deployed today (Ridge, gradient boosting and LSTM), for the
+    dashboard's Insights page: shap_<target>_global.png, shap_<target>_local.png, insights.json."""
+    import tempfile
+
+    from src.training.explain import explain
+
+    files, summary = {}, {"updated": pd.Timestamp.now(tz="UTC").isoformat(), "targets": {}}
+    with tempfile.TemporaryDirectory() as tmp:
+        for metric, art in deployed.items():
+            if art.family not in ("ridge", "gbm", "lstm"):
+                continue
+            for t, model in art.models.items():
+                suffix = " (sine)" if t.endswith("sin") else " (cosine)" if t.endswith("cos") else ""
+                try:
+                    s = explain(model, art.family, ds, t, LABELS[metric] + suffix, Path(tmp))
+                except Exception as e:  # noqa: BLE001 - an explanation must never fail the training
+                    log(f"  SHAP {t}: failed ({type(e).__name__}: {str(e)[:120]})")
+                    continue
+                summary["targets"][t] = {"metric": metric, "version": art.meta.get("version"), **s}
+                for kind in ("global", "local"):
+                    files[f"shap_{t}_{kind}.png"] = (Path(tmp) / f"{t}_shap_{kind}.png").read_bytes()
+                log(f"  SHAP {t}: {art.family}, top {list(s['top_features'])[:3]}")
+    if summary["targets"]:
+        files["insights.json"] = json.dumps(summary, default=str).encode()
+    return files
 
 
 def save_models_snapshot(registry, log=print, extra: dict | None = None) -> None:
@@ -376,9 +406,12 @@ def main(argv=None) -> int:
             else:
                 registry = HopsworksRegistry() if a.registry == "hopsworks" else LocalRegistry()
             full = E.score(ds, run, "validation")
-            promote(ds, run, full, best, registry)
+            deployed = {}
+            promote(ds, run, full, best, registry, deployed=deployed)
             if a.registry == "hopsworks":
-                extra = {} if backup else {"dataset.parquet": export_frame(frame)}
+                extra = explain_deployed(ds, deployed)
+                if not backup:
+                    extra["dataset.parquet"] = export_frame(frame)
                 save_models_snapshot(registry, extra=extra)
         print(f"Done in {time.time() - t0:.0f} s")
     except Exception as e:  # noqa: BLE001

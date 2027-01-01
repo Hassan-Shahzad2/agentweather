@@ -1,10 +1,12 @@
 """Explainability with SHAP, for every metric at + 24 h.
 
 - Gradient boosting: TreeExplainer. Ridge / logistic regression: LinearExplainer.
+- LSTM: GradientExplainer (expected gradients) on the network's + 24 h output. The network
+  reads the last 72 hours of 19 series; each series' contributions are summed over those 72
+  hours, so the chart shows which input series drive the forecast.
 - Global: mean |SHAP value| per feature over a sample of validation hours (bar chart).
 - Local: one forecast (the newest validation hour) broken down into feature contributions.
-SARIMAX and the LSTM are explained through permutation importance in Phase 5's report
-(docs/model_choices.md); the tabular families cover every metric with SHAP.
+SARIMAX only uses the target's own past, so it has no input features to explain.
 """
 
 from __future__ import annotations
@@ -46,7 +48,35 @@ def shap_values(model, family: str, ds: Dataset, target: str, rows, background_r
         explainer = shap.LinearExplainer(est, B)
         sv = explainer(X)
         return sv.values, float(np.ravel(sv.base_values)[0]), X, list(model.features)
+    if family == "lstm":
+        return _lstm_shap(model, ds, target, rows, background_rows, h)
     raise ValueError(f"no SHAP explainer for {family}")
+
+
+def _lstm_shap(model, ds: Dataset, target: str, rows, background_rows, h: int = 24):
+    import shap
+    import torch
+
+    X = model._inputs(ds)
+    xs = torch.from_numpy(model._windows(X, ds.frame.index.get_indexer(rows)))
+    xb = torch.from_numpy(model._windows(X, ds.frame.index.get_indexer(background_rows)))
+    net = model.net
+    net.eval()
+
+    class AtHorizon(torch.nn.Module):            # one output: the + h hour (log-odds for rain)
+        def forward(self, x):
+            return net(x)[:, h - 1:h]
+
+    head = AtHorizon()
+    sv = shap.GradientExplainer(head, xb).shap_values(xs)
+    sv = np.asarray(sv[0] if isinstance(sv, list) else sv)
+    sv = sv.reshape(sv.shape[0], sv.shape[1], sv.shape[2])            # (n, 72 hours, series)
+    scale = 1.0 if model.classifier else model.y_std
+    with torch.no_grad():
+        base = float(head(xb).mean()) * scale + (0.0 if model.classifier else model.y_mean)
+    vals = sv.sum(axis=1) * scale                                     # per series, summed over 72 h
+    names = [f"{c} (last 72 h)" for c in model.cols]
+    return vals, base, xs[:, -1, :].numpy(), names
 
 
 def explain(model, family: str, ds: Dataset, target: str, label: str, out: Path,
@@ -55,6 +85,8 @@ def explain(model, family: str, ds: Dataset, target: str, label: str, out: Path,
     val = ds.rows("validation")
     rows = val[np.linspace(0, len(val) - 1, min(n, len(val))).astype(int)]
     background = ds.rows("train")[:: max(1, len(ds.rows("train")) // 300)]
+    if family == "lstm":                          # slower explainer: fewer hours are enough
+        rows, background = rows[:: max(1, len(rows) // 150)], background[:: max(1, len(background) // 80)]
     vals, base, X, names = shap_values(model, family, ds, target, rows, background)
     imp = pd.Series(np.abs(vals).mean(axis=0), index=names).sort_values(ascending=False)
 

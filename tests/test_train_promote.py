@@ -71,3 +71,16 @@ def test_promote_refits_on_all_data_and_registers(tmp_path, monkeypatch):
     assert np.isfinite(d2[0]["production_score"])
     assert isinstance(art.meta["validation_scores_h24"]["mae"], float)
     assert pd.Timestamp(art.meta["refit_window"][1]) >= ds.rows("validation").max() - pd.Timedelta(hours=1)
+
+
+def test_lstm_gets_shap_explanations(tmp_path):
+    from src.training import models as M
+    from src.training.explain import explain
+
+    ds = dataset()
+    model = M.make("lstm")
+    model.epochs = 2
+    model.fit(ds, "temp_c", ds.rows("train"))
+    s = explain(model, "lstm", ds, "temp_c", "Temperature", tmp_path, n=60)
+    assert (tmp_path / "temp_c_shap_global.png").exists() and (tmp_path / "temp_c_shap_local.png").exists()
+    assert s["family"] == "lstm" and any("last 72 h" in k for k in s["top_features"])
