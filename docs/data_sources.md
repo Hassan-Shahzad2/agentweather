@@ -186,3 +186,30 @@ Models must therefore not depend on them (Phase 5 checks this).
 
 Groq retired `llama-3.1-8b-instant` in November 2026; the notebook lists Groq's current models
 first so retired names are caught early.
+
+## 8. How fresh each source is (live delay)
+
+A forecast made at hour t may only use data that existed at t. Each live source's delay:
+
+| Source | What it is | Delay when the hourly run reads it | Use |
+|---|---|---|---|
+| Open-Meteo Forecast API | weather-model analysis, updated hourly | about 1 h (the :05 run has the previous hour) | weather targets and features |
+| Open-Meteo Air Quality API | CAMS air-quality model, hourly | about 1 h | AQI target and pollutant features |
+| OpenWeather current weather and air pollution | current conditions | minutes | second-source features, gap filling |
+| AQICN | nearest station (Amritsar, about 50 km) | 5–14 h | regional feature, with its age as a feature ("newest reading known at t") |
+| ERA5 (Open-Meteo Archive API) | reanalysis | about 5 days | **not used live**; too late for an hourly forecast |
+| METAR for Lahore airport (OPLA) | real airport observations every 30–60 min | under 1 h | **not used**; see below |
+
+Why Open-Meteo and not METAR or ERA5:
+- **ERA5** is published about 5 days late, so it can't feed an hourly forecast.
+- **METAR** reports are real observations and arrive fast, but they cover only some of the
+  metrics (no UV index and no AQI, and precipitation is reported as weather codes rather than
+  hourly amounts). Switching the targets to METAR would mean a second history source, its own
+  gap checks and a new evaluation; it is noted as future work, as a cross-check for the
+  temperature, humidity and wind targets.
+- **Open-Meteo** serves the same weather models for the 4-year history (Historical Forecast
+  API) and for live data (Forecast API), for every metric, about an hour after the fact.
+
+When a source is late or missing, the features fall back as described in
+[imputation.md](imputation.md); the models never see data from after the forecast hour.
+
