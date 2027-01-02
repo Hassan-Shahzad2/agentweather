@@ -100,10 +100,12 @@ def test_no_alert_is_logged_too():
 def test_report_template_has_every_section():
     f = R.facts(table(aqi_us=180, temp_c=20, humidity_pct=50, rain_occurred=0.3, precip_mm=0.1,
                       uv_index=4, wind_speed_ms=3, wind_dir=300))
-    text = R.render(R.template(f, []), f, [], "template")
-    for word in ("Air quality", "Temperature", "Rain", "Humidity", "UV", "Wind", "Forecast at a glance"):
+    tab = table(aqi_us=180, temp_c=20, humidity_pct=50, rain_occurred=0.3, precip_mm=0.1,
+                uv_index=4, wind_speed_ms=3, wind_dir=300)
+    text = R.render(R.template(f, [], tab, R.story(tab)), f, [], "template", tab.index[0])
+    for word in ("The day ahead", "The air", "What to do", "Forecast at a glance", "Morning", "°C"):
         assert word in text
-    assert "unhealthy" in text and "NW" in text
+    assert "unhealthy" in text and "NW" in text and "weather report" not in text.split("\n")[0].lower()
 
 
 def test_ledger_schema_is_fixed_and_upserts():
@@ -164,7 +166,9 @@ def test_graph_runs_end_to_end_and_saves_state(registry):
 
     ctx2 = G.Context(ledger=led, registry=registry, features=features(), call=fake_llm, dry_run=True, log=lambda *a: None)
     second = G.run(ctx2)
-    assert second["run_type"] == "hourly" and not second["new_alert"] and not second["report_written"]
+    assert second["run_type"] == "hourly" and not second["new_alert"] and second["report_written"]
+    assert led.read("reports").sort_values("run_ts")["trigger"].tolist() == ["new alert", "hourly update"]
+    assert second["last_report_ts"] == final["last_report_ts"]      # an hourly update is not a daily edition
     assert len(led.read("forecasts")) == 8 * 24                    # same issue hour: rows replaced, not added
 
 
@@ -180,14 +184,15 @@ def test_report_validation_accepts_nested_sections_and_synonyms():
     import json
 
     from src.agents import report as R
-    nested = {"headline": "Smoggy day", "summary": "Hazy.",
-              "sections": {"Air Quality": "Unhealthy.", "temperature": "Mild.", "precipitation": ["Light", "rain."],
-                           "humidity": "Humid.", "uv_index": "Low.", "wind": "Calm."},
+    nested = {"headline": "Smog thickens over Lahore by evening", "summary": "Hazy and cool.",
+              "sections": {"Day Ahead": ["A cold", "morning."], "Air Quality": "Unhealthy."},
               "advice": "Wear a mask."}
     data = R.validate(json.dumps(nested))
-    assert data["air_quality"] == "Unhealthy." and data["rain"] == "Light rain." and data["uv"] == "Low."
+    assert data["lede"] == "Hazy and cool." and data["the_day"] == "A cold morning." and data["air"] == "Unhealthy."
     with pytest.raises(ValueError):
         R.validate(json.dumps({"headline": "x", "summary": "y"}))
+    with pytest.raises(ValueError, match="generic"):
+        R.validate(json.dumps(dict(nested, headline="Lahore Weather Report for December 27")))
 
 
 def test_hopsworks_ledger_appends_to_delta_and_reads_the_newest_row():
