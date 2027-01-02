@@ -3,6 +3,7 @@ import streamlit as st
 
 import charts
 import common as C
+import live_panel
 from src.dashboard import views as V
 
 C.sidebar()
@@ -18,6 +19,8 @@ if latest.empty:
 issued = V.local_time(int(latest["issue_ts"].iloc[0]))
 st.caption(f"Issued from the data of **{issued:%a %d %b, %H:%M}** (Lahore time) · "
            f"each line shows +1 h … +24 h ahead.")
+
+live_panel.panel(data.get("_meta", {}).get("models") or {})
 
 report = V.latest_report(data["reports"])
 if report:
