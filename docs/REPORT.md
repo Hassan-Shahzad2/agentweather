@@ -5,7 +5,8 @@ Agentic multi-metric weather and air-quality forecasting for **Lahore, Pakistan*
 
 > Covers everything the brief asks for: data sources (§2), imputation (§3), model choices and
 > results, including proof that every model beats the naive baseline (§5), agent performance
-> with alert quality, drift detection and LLM call failures (§6), and issues and fixes (§7).
+> with alert quality, drift detection and LLM call failures (§6), issues and fixes (§7), and the
+> changes made after the mentor review (§9).
 > Live dashboard: https://agentweather-m-hassan.streamlit.app/
 
 ## 1. Introduction
@@ -67,6 +68,19 @@ columns** and never averaged: OpenWeather reads AQI about 75 points higher than 
 is stuck at 500 in half of winter hours, so an average would be wrong. All times are UTC, and the
 AQICN reading keeps its real observation time (it is often hours old). Full detail:
 [data_sources.md](data_sources.md).
+
+**How fresh each live source is.** A forecast made at hour t uses only data that existed at t.
+
+| Source | Delay when the hourly run reads it |
+|---|---|
+| Open-Meteo weather and air quality | about 1 hour (the :05 run has the previous hour) |
+| OpenWeather current weather and pollution | minutes |
+| AQICN (Amritsar station) | 5–14 hours (its age is a model feature) |
+| ERA5 reanalysis | about 5 days: **not used live** |
+| METAR (Lahore airport) | under 1 hour, but no UV or AQI and no hourly rain amounts: **not used**, noted as a future cross-check |
+
+Open-Meteo was kept because it serves the same weather models for the 4-year history and for
+live data, for every metric, about an hour after the fact (data_sources.md §8).
 
 ## 3. Imputation
 
@@ -200,29 +214,33 @@ repeated every day on the newest data.
 | Wind speed (m/s) | RMSE | 1.13 | 0.88 | 22 % |
 | Wind direction | circular MAE | 57.5° | 48.4° | 16 % |
 
-**Latest daily training (26 Dec 2026, newest validation window)**, production model vs naive:
+**Latest training (1 Jan 2027, newest 180 days; each model then refit on all data)**, production model vs naive:
 
-| Metric | Score | Naive | Production | Improvement |
-|---|---|---|---|---|
-| US AQI | RMSE | 35.07 | 25.63 | 27 % |
-| Temperature (°C) | RMSE | 1.583 | 1.431 | 10 % |
-| Precipitation (mm) | RMSE | 0.955 | 0.706 | 26 % |
-| Rain probability | Brier | 0.155 | 0.096 | 38 % |
-| Humidity (%) | RMSE | 7.83 | 6.69 | 15 % |
-| UV index | RMSE | 0.549 | 0.424 | 23 % |
-| Wind speed (m/s) | RMSE | 0.935 | 0.729 | 22 % |
-| Wind direction | circular MAE | 53.1° | 42.8° | 20 % |
+| Metric | Production model | Score | Naive | Production | Improvement | MAE | R² |
+|---|---|---|---|---|---|---|---|
+| US AQI | gradient boosting | RMSE | 32.81 | 24.67 | 25 % | 17.72 | 0.68 |
+| Temperature (°C) | LSTM | RMSE | 1.535 | 1.392 | 9 % | 1.06 | 0.96 |
+| Precipitation (mm) | Ridge | RMSE | 0.924 | 0.682 | 26 % | 0.18 | 0.05 |
+| Rain probability | gradient boosting | Brier | 0.152 | 0.093 | 39 % | 0.14 | 0.13 |
+| Humidity (%) | LSTM | RMSE | 7.77 | 6.74 | 13 % | 5.03 | 0.81 |
+| UV index | LSTM | RMSE | 0.542 | 0.431 | 20 % | 0.18 | 0.97 |
+| Wind speed (m/s) | Ridge | RMSE | 0.925 | 0.724 | 22 % | 0.56 | 0.09 |
+| Wind direction | Ridge | circular MAE | 53.7° | 42.8° | 20 % | – | – |
 
 Model changes made by the daily training so far: temperature switched to the LSTM on 14 Dec 2026
-(1.5 % better), UV index to the LSTM on 17 Dec 2026 (1.6 % better), humidity to the LSTM on
-19 Dec 2026 (1.8 % better) and AQI to the LSTM on 22 Dec 2026 (1.3 % better); on the other days,
-including three drift-triggered retrains (24–26 Dec), every production model was kept because no
-candidate was at least 1 % better. Every production model has beaten naive in every daily run.
+(1.5 % better), UV index to the LSTM on 17 Dec (1.6 %), humidity to the LSTM on 19 Dec (1.8 %),
+AQI to the LSTM on 22 Dec (1.3 %), then, after the refit change, AQI to Ridge on 30 Dec (2.8 %)
+and to gradient boosting on 1 Jan 2027 (1.3 %). On the other days every production model was kept
+because no candidate was at least 1 % better. Every production model has beaten naive in every
+daily run. Since 30 Dec the deployed model is refit on all data after it is chosen (section 9).
 
 **Explainability (SHAP).** AQI is driven by recent temperature, dew point and humidity (the
 winter inversion pattern) and the 24 h PM2.5 average; temperature by its current value and lags;
 UV and rain probability by the target's hour of day and the season (rain also by cloud cover).
-Charts: `reports/models/shap/` and the dashboard's Insights page.
+Since 1 Jan 2027 the deployed models, LSTMs included, are explained after every training and
+shown on the dashboard's Insights page (for the LSTMs, inputs are the last 72 hours of each
+series: temperature depends most on its own last 72 h and on dew point). The December study's
+charts are in `reports/models/shap/`.
 
 ## 6. Agent performance
 
@@ -241,42 +259,46 @@ Quality is measured by applying the **same rules to what was later observed**: f
 hour, a raised hazard confirmed by the observations is a hit, an unconfirmed one a false alarm,
 and an observed hazard that was not raised a miss.
 
-**Measured 11–27 Dec 2026** (302 agent runs: 252 ok, 50 "degraded", i.e. forecasts made but one
-later step hit an error, mostly a timeout reading from Hopsworks; 32 weather reports; 218 issue
-hours whose outcome has been fully observed):
+**Measured 11 Dec 2026 – 2 Jan 2027** (485 agent runs: 414 ok, 70 "degraded", i.e. forecasts
+made but one later step hit an error, mostly a timeout or storage error at Hopsworks, and 1
+failed, during the 31 Dec storage errors; 54 weather reports; 361 issue hours whose outcome has
+been fully observed):
 
 | Hazard | Hits | False alarms | Misses (issue hours) |
 |---|---|---|---|
-| Unhealthy air quality (US AQI threshold) | 218 | 0 | 0 |
-| Rain likely (rain probability ≥ 0.7) | 0 | 0 | 100 |
+| Unhealthy air quality (US AQI threshold) | 361 | 0 | 0 |
+| Cold wave (≤ 5 °C) | 0 | 20 | 0 |
+| Rain likely (rain probability ≥ 0.7) | 0 | 0 | 129 |
 | Heavy rain (≥ 7.6 mm in an hour) | 0 | 0 | 24 |
 
-**Precision 100 %, recall 64 %.** Every alert raised was confirmed by the observations, and every
-unhealthy-air period of the winter smog was warned about in advance (example: the AQI warning issued
-on 11 Dec for AQI around 164 the next night, which was observed). **All misses are rain.** The rain
-rule only fires when the model gives rain at least a 70 % chance; on the light-rain days of late
-December the predicted chance stayed below that, so no rain alert was raised (about 4 rainy days,
-each counted in 24 issue hours). This is the known weakness of 24 h rain forecasts from local data
-(section 8): the rain model is good at the average (Brier 38 % better than naive) but rarely
-confident about single light-rain events. A lower threshold would catch more rain but add false
-alarms; the thresholds were kept fixed and published rather than tuned on the test period.
+**Precision 95 %, recall 70 %.** Every unhealthy-air period of the winter smog was warned about in
+advance, with no false AQI alarm (example: the AQI warning issued on 11 Dec for AQI around 164 the
+next night, which was observed). **The 20 false alarms are cold-wave alerts** on the coldest nights
+of late December: the forecast minimum reached 5 °C but the observed minimum stayed just above it
+(6–7 °C), so by the strict rule they count as false alarms, although the nights were cold.
+**All misses are rain.** The rain rule only fires when the model gives rain at least a 70 %
+chance; on the light-rain days the predicted chance stayed below that (about 5 rainy days, each
+counted in 24 issue hours). This is the known weakness of 24 h rain forecasts from local data
+(section 10): the rain model is good on average (Brier about 39 % better than naive) but rarely
+confident about single light-rain events. The thresholds were kept fixed and published rather
+than tuned on the measurement period.
 
 **Live forecast error at +24 h** (forecasts made by the agents and checked against what happened):
 
 | Metric | Forecasts checked | MAE |
 |---|---|---|
-| US AQI | 219 | 35.8 |
-| Temperature (°C) | 219 | 1.19 |
-| Precipitation (mm) | 219 | 0.219 |
-| Rain probability | 219 | 0.163 |
-| Humidity (%) | 219 | 4.62 |
-| UV index | 219 | 0.115 |
-| Wind speed (m/s) | 219 | 0.64 |
-| Wind direction | 129 | 69.8° |
+| US AQI | 363 | 32.5 |
+| Temperature (°C) | 363 | 1.18 |
+| Precipitation (mm) | 363 | 0.138 |
+| Rain probability | 363 | 0.107 |
+| Humidity (%) | 363 | 5.30 |
+| UV index | 363 | 0.121 |
+| Wind speed (m/s) | 363 | 0.59 |
+| Wind direction | 233 | 51.5° |
 
-Temperature, humidity, UV and wind speed stayed close to their test errors. AQI and wind direction
-got clearly worse in the last week of December (heavy smog episodes, and calm air in which the wind
-direction changes a lot): this is exactly what the model-drift check flagged (section 6.2).
+Temperature, humidity, UV and wind speed stayed close to their validation errors. AQI got clearly
+worse during the heavy smog of late December; this is exactly what the model-drift check flagged
+(section 6.2). Wind direction improved from 69.8° (to 27 Dec) to 51.5° as calmer days passed.
 
 ### 6.2 Drift detection
 
@@ -288,21 +310,25 @@ direction changes a lot): this is exactly what the model-drift check flagged (se
   (threshold 1.5, at least 72 checked forecasts).
 - **Action:** a GitHub issue (label `drift`) and a retraining run, at most once per 24 hours.
 
-**Measured 11–27 Dec 2026:**
+**Measured 11 Dec 2026 – 2 Jan 2027:**
 
 | Type | Checks | With a score | Drift found | Highest score | Threshold |
 |---|---|---|---|---|---|
-| Data drift | 2016 | 2016 | 0 | 2.24 | 2.5 |
-| Model drift | 2016 | 1044 | 111 | 2.31 | 1.5 |
+| Data drift | 3304 | 3304 | 0 | 2.24 | 2.5 |
+| Model drift | 3312 | 2332 | 331 | 3.22 | 1.5 |
 
 - **Data drift:** never fired; the highest score (2.24) stayed below the threshold, so no false
-  data-drift alarms in 2016 checks.
+  data-drift alarms in 3304 checks.
 - **Model drift:** scored from 19 Dec, once 72 checked forecasts existed (before that it reported
-  "not enough data" instead of guessing). It fired for **AQI from 24 Dec** (7-day MAE up to 2.3×
+  "not enough data" instead of guessing). It fired for **AQI from 24 Dec** (7-day MAE up to 3.2×
   the validation MAE during the smog episodes) and for **wind direction from 25 Dec**.
-- **Actions:** the agent opened GitHub issues #1 (AQI) and #33 (AQI and wind direction) and started
-  three extra training runs (24, 25 and 26 Dec, one per 24 hours as designed). Each retrain kept the
-  production model, because no candidate was at least 1 % better on the newest validation window.
+- **Actions:** the agent opened GitHub issues #1 (AQI) and #33 (AQI and wind direction) and
+  started extra training runs, at most one per 24 hours as designed. The retrains of 24–26 Dec kept
+  every model unchanged: the deployed models were then fitted without the newest 180 days, so a
+  retrain could not learn the smog conditions that caused the drift. **The mentor review pointed
+  this out, and since 30 Dec the chosen model is refit on all data** (section 9). The first refit
+  retrain switched AQI from the LSTM to Ridge (2.8 % better on the newest 180 days), and the one
+  on 1 Jan to gradient boosting (1.3 % better).
 - **Issue found and fixed:** at first the agent opened a new issue on every hourly run while the
   drift lasted (31 duplicates in a day). It now checks for an open issue with the same title first
   (ISSUES.md, 24 Dec).
@@ -313,18 +339,19 @@ Order of providers: OpenAI `gpt-4o-mini` → Groq `openai/gpt-oss-20b` → a fix
 report and alert advice are always written. Each call has a 30 s timeout and 3 attempts with
 backoff.
 
-**Measured 11–27 Dec 2026:**
+**Measured 11 Dec 2026 – 2 Jan 2027:**
 
 | Agent | Runs | Attempts | Failed attempts | Answered by | Template used | Median latency |
 |---|---|---|---|---|---|---|
-| Alert | 310 | 310 | 0 | OpenAI 310 | 0 | 3.0 s |
-| Weather report | 34 | 43 | 9 | OpenAI 31, Groq 3 | 0 | 5.1 s |
+| Alert | 492 | 492 | 0 | OpenAI 492 | 0 | 3.0 s |
+| Weather report | 56 | 65 | 9 | OpenAI 53, Groq 3 | 0 | 5.0 s |
 
-The alert advice never failed in 310 calls. The weather report is longer and stricter (no digits
-allowed, a fixed structure), so 9 of 43 attempts were rejected or failed; the retries and the Groq
+The alert advice never failed in 492 calls. The weather report is longer and stricter (no digits
+allowed, a fixed structure), so 9 of 65 attempts were rejected or failed; the retries and the Groq
 fallback still produced every report, and the fixed template was **never** needed. In the first test
 runs (11 Dec 2026) OpenAI returned the report in the wrong JSON shape; the parser was fixed the same
-day (see ISSUES.md).
+day (see ISSUES.md). From 2 Jan the report is written on every run (section 9), so these counts
+will grow about 24 times faster.
 
 ### How to update section 6
 
@@ -355,8 +382,22 @@ The full log with dates is in [ISSUES.md](ISSUES.md). The most important ones:
 | The Drift Agent opened a new GitHub issue on every hourly run while drift lasted | it first checks for an open issue with the same title; duplicates closed |
 | The free Streamlit app goes to sleep after a stretch without visitors | a scheduled GitHub Actions job opens it in a headless browser every 2 hours and presses the wake-up button if needed |
 | Open-Meteo's daily limit (counted per IP, and GitHub runners share IPs) sometimes failed a run | a daily-limit 429 now skips that run cleanly; the next run re-fetches the last 24 hours |
+| **Hopsworks outage, 31 Dec 2026:** storage errors (`HdfsObjectStore error`) failed three hourly runs between 00:08 and 02:47 UTC; it showed that a Hopsworks outage would stop forecasts and the dashboard | backup outside Hopsworks (GitHub release): models, full dataset, recent features and latest results; pipeline, agents, training and dashboard switch to it automatically and sync back afterwards ([fallback.md](fallback.md)). The outage didn't affect any score: the test months and validation scores were computed before it, and no hour is missing from the data |
+| Retrains after drift changed nothing (24–26 Dec): the deployed model never saw the newest 180 days | the chosen model is now refit on all data before deploying (section 9) |
+| The Insights page showed the December study, not the live models | rebuilt around the live models, with SHAP for every deployed model, LSTMs included |
 
-## 8. Limitations and future work
+## 9. Changes after the mentor review (30 Dec 2026 – 2 Jan 2027)
+
+| Review point | What changed | Result |
+|---|---|---|
+| 1. Training always left out the newest 180 days, so retraining on drift couldn't learn the conditions that caused it | The newest 180 days are still used to **choose** the family; the chosen family is then **refit on every labelled hour** before it is registered (`refit_window` in the model metadata; the Drift Agent keeps using the scoring window as its reference) | First refit retrain (30 Dec): every metric refit on 38,580 hours; AQI switched from LSTM to Ridge, then to gradient boosting on 1 Jan |
+| 2. No fallback for Hopsworks | A backup on a GitHub release (`fallback-snapshot`): production models, the full dataset, the last 40 days of features, the latest forecast, alerts and report, and the active source. The feature pipeline, agents, training and dashboard switch to it when Hopsworks fails and write the missed hours and agent rows back when it returns. The dashboard shows "Last updated … · Data source: …" on every page | Tested with Hopsworks blocked: the agents forecast all 8 metrics and raised the smog alert from the backup ([fallback.md](fallback.md)) |
+| 3. The Insights page was from 10 Dec and didn't match the live models | Rebuilt: live model per metric with RMSE, MAE and R² against naive; SHAP for every deployed model after each training, **LSTMs with SHAP's gradient explainer**; EDA and the December study in their own tabs | Matches the registry after every training |
+| 4. "24 h range" was the day's min and max, not the uncertainty | An **80 % range** per metric and hour ahead, from the 10th and 90th percentiles of out-of-sample errors on the newest 90 validation days; shown on each card ("likely 166–226 US AQI") and as a band on the charts | The old min/max line is now labelled "next 24 h: lowest …, highest …" |
+| 5. The weather report read like a list of stats and fell behind the numbers | Written as a news forecast (specific headline, lede, the day ahead by morning/afternoon/evening, the air, what to do); generic headlines rejected; rewritten on **every run** | Report always matches the current forecast |
+| 6. No live inference | **Run live now** button on the forecast page: fetches fresh data, runs the production models and all four agents in the app, writes nothing; 10-minute shared cooldown | Works with no secrets (Open-Meteo and template); with optional keys uses every source and the LLMs |
+
+## 10. Limitations and future work
 
 - **One target source.** Open-Meteo is itself a model-based product, not a ground station; a
   Lahore ground station with an open API would make the targets more trustworthy.
@@ -368,7 +409,12 @@ The full log with dates is in [ISSUES.md](ISSUES.md). The most important ones:
 - **Free tiers:** GitHub's scheduler is not exact (an external hourly trigger covers it),
   Hopsworks free projects have limited compute (all writes now avoid paid jobs), and Streamlit
   apps sleep without visitors (a visit every 2 hours keeps it awake).
-- **Alert thresholds** are fixed; a local health study could tune them for Lahore.
+- **Alert thresholds** are fixed; a local health study could tune them for Lahore. The cold-wave
+  rule at exactly 5 °C gave 20 false alarms on nights that ended at 6–7 °C.
+- **Forecast ranges** come from past errors, so they don't widen on unusual days; a quantile
+  model would make them depend on the situation.
+- **The backup** lives on a public GitHub release (fine for public weather data); a private
+  store would be needed for anything sensitive.
 
 ## Appendix: how to reproduce
 

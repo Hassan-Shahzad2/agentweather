@@ -53,6 +53,7 @@ Forecasting System*), where it is met, and its status. Updated at the end of eac
 | Report scores for each metric | `reports/models/results_h24.csv`, `best_models.csv`, figures | ✅ |
 | 3. Store models in the Model Registry | `aw_<metric>` models in Hopsworks | ✅ |
 | Replace only if better on validation | production re-scored on the same window; ≥1 % better and beats naive; decisions logged in `model_promotions` | ✅ |
+| (Review) refit the chosen model on all data before deploying | `pipelines/train.py` `refit()`; `refit_window` in the model metadata (`docs/model_choices.md` §7) | ✅ |
 
 ## §6 Agentic reasoning layer
 
@@ -61,10 +62,10 @@ Forecasting System*), where it is met, and its status. Updated at the end of eac
 | Four agents as nodes of one LangGraph graph, one shared state | `src/agents/graph.py` (`docs/agents.md`) | ✅ |
 | State saved in the Forecast Ledger between runs | `agent_state` feature group, loaded at the start of each run | ✅ |
 | Forecast Agent every hour after ingestion, then Alert and Drift | `agents` job after `features` in `feature_pipeline.yml` | ✅ |
-| Weather Report Agent daily and after a new alert | conditional edge: new alert, or last report older than 20 h | ✅ |
+| Weather Report Agent daily and after a new alert | rewritten on every run (covers daily and new alert); daily and new-alert editions are marked | ✅ |
 | Forecast Agent: latest features + best registry model → forecast → Feature Store | `src/agents/forecast.py`: all 24 hours ahead, `forecasts` group | ✅ |
 | Alert Agent: fixed rules for all six metrics; messages for public, sensitive groups, outdoor workers | `config/alert_rules.yaml` (cited thresholds), `src/agents/alerts.py` | ✅ |
-| Weather Report Agent: one news-style report | `src/agents/report.py`, `reports` group | ✅ |
+| Weather Report Agent: one news-style report | `src/agents/report.py`: headline, lede, the day ahead, the air, what to do; `reports` group | ✅ |
 | Drift Agent: data drift **and** model drift; alerts and starts retraining past a threshold | seasonal data drift and +24 h error ratio; GitHub issue + training run (`docs/drift.md`) | ✅ |
 | Any LLM (e.g. Groq) with proper fallbacks | OpenAI → Groq → template; timeout, retries, JSON validation (`src/agents/llm.py`) | ✅ |
 | Forecast Ledger (time, metric, forecast) in the Feature Store | `forecasts` + `agent_state` feature groups | ✅ |
@@ -112,3 +113,17 @@ Forecasting System*), where it is met, and its status. Updated at the end of eac
 - Automatic tests on every pipeline run, plus lint and tests on every push (`ci.yml`).
 - Drift thresholds calibrated on a year of unseen data (false alarms about one week a year).
 - The LLM can never change a number in an alert: numbers are written by code, advice with digits is rejected.
+
+## Changes after the mentor review (30 Dec 2026 – 2 Jan 2027)
+
+| Review point | Where | Status |
+|---|---|---|
+| 1. Refit the chosen model on all data after validation | `pipelines/train.py` (`refit`, `promote`), `docs/model_choices.md` §7 | ✅ every metric refit on about 38,600 hours daily |
+| 2. Fallback for Hopsworks: saved models and recent features, forecast readable by the dashboard | `src/utils/snapshot.py`, `docs/fallback.md`; GitHub release `fallback-snapshot` | ✅ tested with Hopsworks blocked |
+| 3. Insights page matching the live models, with MAE and R², LSTM explanations | `app/sections/insights.py`, `src/training/explain.py` (gradient SHAP for LSTMs) | ✅ |
+| 4. A range around each forecast | `intervals()` in `pipelines/train.py`, `src/dashboard/views.py`, `app/charts.py` | ✅ 80 % range from out-of-sample errors |
+| 5. News-style report, updated with every forecast | `src/agents/report.py`, `src/agents/graph.py` | ✅ |
+| 6. Live inference button | `app/live_panel.py`, `src/dashboard/live.py` | ✅ |
+| (Guidance to the cohort) near-real-time sources and their delay | `docs/data_sources.md` §8 | ✅ |
+| (Guidance to the cohort) keep running while Hopsworks is frozen, show last update and source, sync back, mention outages | `docs/fallback.md`; dashboard "Last updated · Data source" line; `ISSUES.md` 31 Dec | ✅ |
+

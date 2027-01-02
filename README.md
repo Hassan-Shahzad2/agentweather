@@ -32,21 +32,22 @@ weather report, and watches for data and model drift. Every agent decision is lo
 
 1. **Feature pipeline** (hourly, GitHub Actions): fetches weather and pollution data, fuses and
    time-aligns the sources, imputes gaps, computes features, and stores raw observations and
-   features in the Hopsworks Feature Store.
+   features in the Hopsworks Feature Store, with a backup copy outside Hopsworks
+   ([fallback](docs/fallback.md)).
 2. **Training pipeline** (daily, and when the Drift Agent asks): trains statistical, classical ML
-   and deep learning models against a naive baseline, and registers a new model only if it beats
-   the current one on validation.
+   and deep learning models against a naive baseline, chooses on held-out data, refits the chosen
+   model on all data, and registers it only if it beats the current one on validation.
 3. **Agent layer** (LangGraph): Forecast, Alert, Weather Report and Drift agents in one graph,
    sharing state through the Forecast Ledger.
-4. **Dashboard** (Streamlit): a public weather-report website with forecasts, the report, agent
-   activity, model insights and monitoring.
+4. **Dashboard** (Streamlit): a public weather-report website with forecasts and their 80 %
+   ranges, the report, agent activity, model insights, monitoring and a live-run button.
 
 ## Schedule (GitHub Actions, UTC)
 
 | Workflow | When | What it runs |
 |---|---|---|
-| `feature_pipeline.yml` | every hour at :05 (started by cron-job.org), GitHub's own schedule at :17 and :47 as a backup, + button | ingestion and features, then the agent graph: Forecast → Alert → Drift → Weather Report (daily, or after a new alert) |
-| `train.yml` | daily 01:43 + Drift Agent + button | all model families, Model Registry update (replace only if better) |
+| `feature_pipeline.yml` | every hour at :05 (started by cron-job.org), GitHub's own schedule at :17 and :47 as a backup, + button | ingestion and features, then the agent graph: Forecast → Alert → Drift → Weather Report; backup copy updated |
+| `train.yml` | daily 01:43 + Drift Agent + button | all model families, refit on all data, Model Registry update (replace only if better), SHAP, backup of models and dataset |
 | `maintain_store.yml` | daily 00:23 + button | Delta table upkeep: table settings, checkpoint, compact, prune, vacuum (no paid Hopsworks job) |
 | `keep_dashboard_awake.yml` | every 2 hours + button | opens the public dashboard in a headless browser so Streamlit does not put it to sleep |
 | `ci.yml` | every push and pull request | lint (ruff) and unit tests |
@@ -161,6 +162,7 @@ Before every commit, check that no key has leaked into a project file:
 - [Agents](docs/agents.md)
 - [Drift detection](docs/drift.md)
 - [Dashboard](docs/dashboard.md)
+- [Running without Hopsworks (fallback)](docs/fallback.md)
 - [Requirements checklist](docs/requirements_checklist.md)
 - **[Final report (PDF)](report/AgentWeather_Report.pdf)**
 - [Detailed results in Markdown](docs/REPORT.md): full score tables and agent measurements
