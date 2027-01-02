@@ -1,6 +1,10 @@
 """The agent layer: ONE LangGraph graph, four agent nodes, one shared state (brief §6).
 
-    forecast -> alert -> drift -> (weather_report if new alert or daily run) -> END
+    forecast -> alert -> drift -> weather_report -> END
+
+The Weather Report Agent writes after every forecast, so the report never falls behind the
+numbers on the dashboard. Its trigger is logged: "new alert", "daily" (the daily edition, when
+the last one is older than 20 hours) or "hourly update".
 
 The shared state is saved to the Forecast Ledger (`agent_state`) at the end of every run and
 loaded at the start of the next one: GitHub Actions runners are wiped after each run, so an
@@ -115,18 +119,21 @@ def build(ctx: Context):
         return {"drift": checks, "drift_action": action}
 
     def report_node(state: AgentState) -> dict:
-        trigger = "new alert" if state.get("new_alert") else "daily"
+        trigger = ("new alert" if state.get("new_alert") else
+                   "daily" if state.get("run_type") == "daily" else "hourly update")
         hits = [dict(h, stat=next(r["stat"] for r in A.rules() if r["id"] == h["id"])) for h in state.get("alerts", [])]
         row, calls = R.run(ctx.table, hits, state["run_id"], state["run_ts"], state["issue_ts"], trigger, call=ctx.call)
         ctx.ledger.write("reports", [row])
         ctx.log(f"  report ({trigger}, {row['llm_model']}): {row['headline']}")
-        return {"report_headline": row["headline"], "report_written": True, "last_report_ts": state["run_ts"],
+        edition = trigger in ("new alert", "daily")       # the daily clock counts full editions only
+        return {"report_headline": row["headline"], "report_written": True,
+                "last_report_ts": state["run_ts"] if edition else state.get("last_report_ts", 0),
                 **_log_calls(ctx, state, calls)}
 
     def wants_report(state: AgentState) -> str:
         if ctx.table.empty:
             return "end"
-        return "weather_report" if state.get("new_alert") or state.get("run_type") == "daily" else "end"
+        return "weather_report"
 
     g = StateGraph(AgentState)
     g.add_node("forecast", forecast_node)

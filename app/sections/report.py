@@ -5,7 +5,7 @@ from src.dashboard import views as V
 
 C.sidebar()
 data = C.get()
-C.header("Weather report", "Written by the Weather Report Agent once a day, and again whenever a new alert is raised.")
+C.header("Weather report", "Rewritten by the Weather Report Agent after every hourly forecast, so it always matches the numbers on the Forecast page.")
 
 reports = data["reports"]
 if reports.empty:
