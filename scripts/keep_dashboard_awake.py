@@ -4,7 +4,7 @@ Streamlit puts a free app to sleep after a stretch without visitors; the next vi
 "This app has gone to sleep due to inactivity" and has to wait for it to start. A plain HTTP
 request does not count as a visit (the app runs over a websocket), so this opens the page in
 Chromium, presses the wake-up button if the app is already asleep, and waits until the app has
-drawn its first page. Run by .github/workflows/keep_dashboard_awake.yml every few hours.
+drawn its first page, then checks that the page shows its title and no error box. Run by .github/workflows/keep_dashboard_awake.yml every few hours.
 """
 
 from __future__ import annotations
@@ -34,11 +34,16 @@ def main(url: str = URL) -> int:
         try:
             frame = page.frame_locator("iframe[title='streamlitApp']")
             frame.locator("[data-testid='stApp']").first.wait_for(timeout=240_000)
-            print("Dashboard loaded")
-            ok = True
+            frame.locator("h1").first.wait_for(timeout=180_000)   # the page's title: data was read
+            page.wait_for_timeout(5_000)
+            errors = frame.locator("[data-testid='stException']").count()
+            print(f"Dashboard loaded: '{frame.locator('h1').first.inner_text()}'"
+                  + (f", {errors} error box(es) on the page" if errors else ""))
+            ok = errors == 0
         except PlaywrightTimeout:
-            print("Dashboard did not finish loading within 4 minutes")
+            print("Dashboard did not finish loading within the time limit")
             ok = False
+        page.screenshot(path="dashboard.png", full_page=True)
         browser.close()
     return 0 if ok else 1
 
