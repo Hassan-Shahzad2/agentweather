@@ -6,21 +6,21 @@
 requests
 python-dotenv
 pyyaml
-pandas
+pandas==2.3.3
 ipykernel
 hopsworks[python]>=5.2.3,<5.3   # match the Hopsworks backend (5.2); 5.3 clients warn they may not be compatible
 pyarrow
-numpy
+numpy==2.4.6
 pytest
 # Phase 4: EDA (statistics tests, figures)
-statsmodels
+statsmodels==0.15.0
 matplotlib
 # Phase 5: training, explanations, Model Registry artifacts
-scikit-learn
+scikit-learn==1.9.1   # pinned: saved models must load in the dashboard (app/requirements.txt)
 shap
-joblib
+joblib==1.6.0
 # PyTorch for the LSTM: the CPU-only build (about 200 MB instead of several GB of GPU libraries)
 --extra-index-url https://download.pytorch.org/whl/cpu
-torch
+torch==2.16.0
 # Phase 6-7: agent layer
-langgraph
+langgraph==1.3.6

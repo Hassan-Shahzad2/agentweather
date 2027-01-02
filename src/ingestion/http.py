@@ -6,6 +6,7 @@ network hiccup, a rate limit (HTTP 429) or a server error (HTTP 5xx) happens.
 
 from __future__ import annotations
 
+import os
 import time
 
 import requests
@@ -29,12 +30,14 @@ def _safe(params: dict | None) -> dict:
 
 
 def get_json(url: str, params: dict | None = None, *, timeout: float = 30,
-             retries: int = 4, backoff: float = 2.0, sleep=time.sleep) -> dict:
+             retries: int | None = None, backoff: float = 2.0, sleep=time.sleep) -> dict:
     """GET url and return the JSON body.
 
     Tries 1 + `retries` times. Waits 2 s, 4 s, 8 s, 16 s between tries (or the server's
     Retry-After). Raises RuntimeError with a clear message (keys hidden) when it gives up.
     """
+    if retries is None:       # the live dashboard run lowers this (AW_HTTP_RETRIES) to answer quickly
+        retries = int(os.getenv("AW_HTTP_RETRIES", "4"))
     last_error = ""
     for attempt in range(retries + 1):
         wait = backoff * (2 ** attempt)
