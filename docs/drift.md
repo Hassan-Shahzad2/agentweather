@@ -60,6 +60,8 @@ When any check crosses its threshold (`src/monitoring/actions.py`):
    don't start workflows, except `workflow_dispatch` and `repository_dispatch`, so this works
    from inside Actions. The workflow needs `actions: write` and `issues: write`.
 3. **Cooldown:** at most one drift-triggered training run per 24 hours (read from the drift log).
-   The training run still replaces production only if the new model is better.
+   The training run still replaces production only if the new model is better, and since
+   30 Dec 2026 the deployed model is refit on all data up to the newest hour, so a drift
+   retrain learns the recent conditions that caused the drift ([model_choices.md](model_choices.md)).
 
 `--dry-run` (and every local run) skips both actions; the drift log then says so.

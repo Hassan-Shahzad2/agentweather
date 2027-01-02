@@ -4,8 +4,7 @@ The four agents of the brief (§6) are nodes of **one LangGraph graph** with **o
 (`src/agents/graph.py`). One command runs it: `python -m pipelines.run_agents`.
 
 ```
-forecast ──> alert ──> drift ──┬──> weather_report ──> end      (new alert, or daily run)
-                               └──────────────────────> end
+forecast ──> alert ──> drift ──> weather_report ──> end      (every run)
 ```
 
 | Agent | When | What it does | Code |
@@ -13,7 +12,14 @@ forecast ──> alert ──> drift ──┬──> weather_report ──> end
 | Forecast | every hour, after the feature pipeline | newest features + current production model of each metric (Model Registry) → forecast for every hour of the next 24 → Forecast Ledger | `src/agents/forecast.py` |
 | Alert | after Forecast | fixed rules (`config/alert_rules.yaml`) check all six metrics; each hazard gets messages for the general public, sensitive groups and outdoor workers | `src/agents/alerts.py` |
 | Drift | after Alert | data drift and model drift for every metric; alerts the team and starts training past a threshold | `src/agents/drift_agent.py`, `src/monitoring/` ([drift.md](drift.md)) |
-| Weather Report | daily, and after a new alert | one news-style report from the forecasts and alerts | `src/agents/report.py` |
+| Weather Report | every run (the daily and new-alert runs are marked as editions) | a news forecast of the day ahead: a specific headline, how the morning, afternoon and evening will feel, the air, and what to do | `src/agents/report.py` |
+
+The report used to be written only daily and after a new alert, so the dashboard's report fell
+behind the numbers on the forecast page, and it read like a list of statistics under a generic
+headline. Since 2 Jan 2027 it is rewritten on every run and structured as a news story: the
+LLM must return a headline (at most 14 words, generic ones such as "Weather update" are
+rejected), a lede, "The day ahead", "The air" and "What to do". The template fallback follows
+the same structure, so the report reads the same when both LLMs fail.
 
 ## Shared state and the Forecast Ledger
 

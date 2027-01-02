@@ -13,12 +13,25 @@ in `tests/test_dashboard.py`).
 
 | Page | What it shows | Read from |
 |---|---|---|
-| Forecast (home) | Report headline, active alerts, one card per metric (now, in 24 h, 24 h range), and a chart per metric with the last 48 h observed and the next 24 h forecast | `forecasts`, `alerts`, `reports`, `weather_features` |
+| Forecast (home) | A **Run live now** button, the report headline, active alerts, one card per metric (now, in 24 h with its **80 % range**, lowest and highest of the next 24 h), and a chart per metric with the last 48 h observed and the next 24 h forecast inside a shaded 80 % band | `forecasts`, `alerts`, `reports`, `weather_features`, `model_meta.json` |
 | Weather report | The news-style report, with a selector for earlier reports and who wrote it (OpenAI, Groq or the template) | `reports` |
 | Alerts | Current alerts by audience (general public, sensitive groups, outdoor workers), each with the forecast value, threshold and peak time; 14-day history | `alerts` |
 | Agent activity | Every LangGraph run (ok / degraded / failed), LLM calls by agent, provider and status with latency, and the failure log | `agent_state`, `agent_call_log` |
 | Monitoring | Data and model drift scores against their thresholds, the +24 h forecast error over time, and drift events with the action taken | `drift_log`, `forecasts`, `weather_features` |
-| Insights | EDA charts, the model comparison against the naive baseline, error by horizon, and SHAP explanations (global and one forecast) | `reports/eda`, `reports/models` (files in the repository, updated by the pipelines) |
+| Insights | **Live models** (family, version, RMSE, MAE and R² against naive), **SHAP** for every live model including the LSTMs, the EDA charts, and the December model study in its own tab | `model_meta.json`, `insights.json` and SHAP charts from the daily training; `reports/eda`, `reports/models` |
+
+Every page starts with **"Last updated … · Data source: …"**: the time of the newest agent run
+and whether the data comes from the Hopsworks Feature Store or the backup copy
+([fallback.md](fallback.md)).
+
+### Run live now
+
+The button on the forecast page fetches the newest observations, rebuilds the features, runs
+the production models and the four agents in the app, and shows the result next to the hourly
+forecast. Nothing is written. Runs share a 10-minute cooldown. It needs no secret to work: with
+no API keys it uses Open-Meteo only and the template report. Adding these optional Streamlit
+secrets gives it the full set of sources and the LLM-written alerts and report:
+`OPENWEATHER_API_KEY`, `AQICN_TOKEN`, `OPENAI_API_KEY`, `GROQ_API_KEY`.
 
 All times are shown in Lahore time (UTC+5). Data is cached for 10 minutes; the **Refresh data**
 button in the sidebar reads it again at once. Every page shows a friendly message instead of an

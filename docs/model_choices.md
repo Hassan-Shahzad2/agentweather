@@ -111,10 +111,31 @@ Daily run (`.github/workflows/train.yml`, 01:43 UTC):
 6. Every decision, kept or replaced, with both scores, goes to the `model_promotions` feature
    group. The newest "replaced" row of a metric names its production version.
 
+### Refit on all data before deploying (since 30 Dec 2026)
+
+The 180 validation days are only used to **choose** the family. The chosen family is then
+**refit on every labelled hour** (training, gap and validation: about 38,600 hours) and that
+refit model is what goes to the Model Registry. Before this change the newest 180 days were
+never learnt, so a retrain after drift could not learn the conditions that caused the drift:
+the retrains of 24–26 Dec kept every model unchanged while AQI drift kept rising. The model's
+metadata keeps both windows: `train_window` (what it was scored on, used by the Drift Agent's
+reference) and `refit_window` (what the deployed model was fitted on).
+
+### 80 % range around each forecast
+
+For every metric and horizon, the training saves the 10th and 90th percentiles of the
+out-of-sample errors on the newest 90 validation days (`interval` in the model metadata). The
+dashboard adds them to each forecast: "likely 166–226 US AQI (80 % range)". Wind direction uses
+the signed angle error (calm hours below 1 m/s skipped); rain probability has no range.
+
 ## 8. Explanations (SHAP)
 
-For Ridge and gradient boosting (the tabular winners), `reports/models/shap/` has, per target:
-a global bar chart (which inputs matter most) and one forecast explained input by input.
+After each daily training, the **deployed** model of every metric is explained: Ridge and
+gradient boosting with SHAP's standard explainers, and the **LSTMs with SHAP's gradient
+explainer** on the +24 h output, summed over the 72-hour input window (an input is then shown
+as "temp_c (last 72 h)"). The charts (a global ranking and one forecast explained) and a
+summary are saved with the models and shown on the dashboard's Insights page, so they always
+match the live models. The December study's charts stay in `reports/models/shap/`.
 
 Top drivers found:
 - AQI: recent temperature, dew point and humidity (the winter inversion pattern) and the

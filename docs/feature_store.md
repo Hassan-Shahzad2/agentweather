@@ -184,3 +184,10 @@ GitHub Actions: Actions tab -> feature-pipeline -> "Run workflow" runs it by han
   `POST https://api.github.com/repos/<owner>/agentweather/actions/workflows/feature_pipeline.yml/dispatches`
   with body `{"ref":"main"}` and a fine-grained token limited to this repository with only
   "Actions: read and write". The token lives only in that scheduler, never in the repo.
+
+## Backup outside Hopsworks
+
+Every run also keeps a copy of the models, the full dataset, the recent features and the latest
+agent results outside Hopsworks, and switches to it automatically when Hopsworks fails. See
+[fallback.md](fallback.md).
+
